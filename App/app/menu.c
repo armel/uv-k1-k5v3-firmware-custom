@@ -28,6 +28,9 @@
     #include "app/action.h"
 #endif
 #include "app/menu.h"
+#ifdef ENABLE_K10
+#include "app/k10_aprs.h"
+#endif
 #include "app/scanner.h"
 #include "audio.h"
 #include "board.h"

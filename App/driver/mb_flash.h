@@ -38,8 +38,14 @@
  * FLASH origin 0x08002800, length 118 KiB). 0x08002800 is 256-byte aligned, so
  * the whole region can be page-erased (256 B granularity) without touching the
  * factory bootloader that lives just below it. */
+#ifdef ENABLE_K10
+/* UV-K10 Pro: 8 KiB bootloader, application at 0x08002000 (120 KiB). */
+#define MB_INT_APP_BASE     0x08002000u
+#define MB_INT_APP_SIZE     0x0001E000u   /* 120 KiB */
+#else
 #define MB_INT_APP_BASE     0x08002800u
 #define MB_INT_APP_SIZE     0x0001D800u   /* 118 KiB */
+#endif
 
 /* External SPI flash slot layout.
  * Each 128 KiB slot = one header sector (4 KiB) followed by the image.

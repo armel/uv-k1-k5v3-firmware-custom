@@ -37,6 +37,13 @@
 #include "driver/gpio.h"
 #include "driver/system.h"
 #include "driver/st7565.h"
+#ifdef ENABLE_K10
+#include "driver/bk4819.h"
+#include "py32f071_ll_tim.h"
+#include "py32f071_ll_exti.h"
+#include "app/k10_aprs_af.h"
+#include "py32f071_ll_pwr.h"
+#endif
 #include "frequencies.h"
 #include "helper/battery.h"
 #include "misc.h"
@@ -59,6 +66,87 @@
     }
 #endif
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro GPIO map (stock 8.02.16, see the K10 analysis report §3.2):
+ *   keypad rows (in, pull-up): PB15 PB14 PB13 PB12 PA8
+ *   keypad cols (out):         PF8 PB4 PB3 PA14
+ *   PTT PC13 (in), power switch PB7 (in, low = off)
+ *   LCD: SPI1 PA5/PA7, CS PB2, A0 PF2      backlight PA13
+ *   BK4829: SCK PF5, SDA PF6, CS PF9       BK1080/Si4732 I2C: PB8/PB9
+ *   speaker amplifier PA6                  SPI flash CS PA3
+ *   RGB LED: red PB6, green PA15, blue PB5, active high */
+void BOARD_GPIO_Init(void)
+{
+    LL_IOP_GRP1_EnableClock(
+        LL_IOP_GRP1_PERIPH_GPIOA   //
+        | LL_IOP_GRP1_PERIPH_GPIOB //
+        | LL_IOP_GRP1_PERIPH_GPIOC //
+        | LL_IOP_GRP1_PERIPH_GPIOF //
+    );
+
+    LL_GPIO_InitTypeDef InitStruct;
+    LL_GPIO_StructInit(&InitStruct);
+    InitStruct.OutputType = LL_GPIO_OUTPUT_PUSHPULL;
+    InitStruct.Speed = LL_GPIO_SPEED_FREQ_VERY_HIGH;
+
+    // Backlight dark first (PA13 leaves SWD here)
+    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
+    InitStruct.Mode = LL_GPIO_MODE_OUTPUT;
+    InitStruct.Pull = LL_GPIO_PULL_NO;
+    InitStruct.Pin = LL_GPIO_PIN_13;
+    LL_GPIO_Init(GPIOA, &InitStruct);
+
+    // ---- inputs ----
+    InitStruct.Mode = LL_GPIO_MODE_INPUT;
+    InitStruct.Pull = LL_GPIO_PULL_UP;
+
+    // Keypad rows PB15:12 + PA8
+    InitStruct.Pin = LL_GPIO_PIN_15 | LL_GPIO_PIN_14 | LL_GPIO_PIN_13 | LL_GPIO_PIN_12;
+    LL_GPIO_Init(GPIOB, &InitStruct);
+    InitStruct.Pin = LL_GPIO_PIN_8;
+    LL_GPIO_Init(GPIOA, &InitStruct);
+
+    // PTT PC13
+    InitStruct.Pin = LL_GPIO_PIN_13;
+    LL_GPIO_Init(GPIOC, &InitStruct);
+
+    // Power switch PB7: high = on. Stock boot code uses a pull-down (0x8019866)
+    InitStruct.Pull = LL_GPIO_PULL_DOWN;
+    InitStruct.Pin = LL_GPIO_PIN_7;
+    LL_GPIO_Init(GPIOB, &InitStruct);
+
+    // ---- outputs ----
+    LL_GPIO_SetOutputPin(GPIOF, LL_GPIO_PIN_2); // LCD A0
+    LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_2); // LCD CS
+    LL_GPIO_SetOutputPin(GPIOF, LL_GPIO_PIN_8); // keypad cols idle high
+    LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_4 | LL_GPIO_PIN_3);
+    LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_14);
+    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_6); // amplifier off
+    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15); // RGB green off
+    LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6 | LL_GPIO_PIN_5); // RGB red/blue off
+
+    InitStruct.Mode = LL_GPIO_MODE_OUTPUT;
+
+    // PA15 RGB green, PA14 keypad col, PA6 amplifier, PA3 SPI flash CS
+    InitStruct.Pin = LL_GPIO_PIN_15 | LL_GPIO_PIN_14 | LL_GPIO_PIN_6 | LL_GPIO_PIN_3;
+    LL_GPIO_Init(GPIOA, &InitStruct);
+
+    // PB6/PB5 RGB red/blue (stock drives them as TIM1_CH3/TIM3_CH2 PWM,
+    // on/off here), PB4/PB3 keypad cols, PB2 LCD CS
+    InitStruct.Pin = LL_GPIO_PIN_6 | LL_GPIO_PIN_5 | LL_GPIO_PIN_4 | LL_GPIO_PIN_3 | LL_GPIO_PIN_2;
+    LL_GPIO_Init(GPIOB, &InitStruct);
+
+#ifdef ENABLE_FMRADIO
+    // BK1080 / Si4732 I2C: PB8 SCL, PB9 SDA
+    InitStruct.Pin = LL_GPIO_PIN_9 | LL_GPIO_PIN_8;
+    LL_GPIO_Init(GPIOB, &InitStruct);
+#endif
+
+    // PF9 BK4829 CS, PF8 keypad col, PF6/PF5 BK4829 SDA/SCK, PF2 LCD A0
+    InitStruct.Pin = LL_GPIO_PIN_9 | LL_GPIO_PIN_8 | LL_GPIO_PIN_6 | LL_GPIO_PIN_5 | LL_GPIO_PIN_2;
+    LL_GPIO_Init(GPIOF, &InitStruct);
+}
+#else
 void BOARD_GPIO_Init(void)
 {
     LL_IOP_GRP1_EnableClock(
@@ -142,6 +230,7 @@ void BOARD_GPIO_Init(void)
     LL_GPIO_Init(GPIOA, &InitStruct);
 #endif // ENABLE_SWD
 }
+#endif // ENABLE_K10
 
 void BOARD_ADC_Init(void)
 {
@@ -173,6 +262,13 @@ void BOARD_ADC_Init(void)
 
 void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
 {
+#ifdef ENABLE_K10
+    if (K10_AF_IsOn()) {          /* APRS sampling owns the regular group */
+        *pVoltage = K10_AF_ReadBattery();
+        *pCurrent = 0;
+        return;
+    }
+#endif
     LL_ADC_REG_StartConversionSWStart(ADC1);
     while (!LL_ADC_IsActiveFlag_EOS(ADC1))
         ;
@@ -182,12 +278,107 @@ void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
     *pCurrent = 0;
 }
 
+#ifdef ENABLE_K10
+/* ---- UV-K10 Pro soft power switch ----
+ * The K10 power switch does not cut the MCU supply: PB7 reads it (high = on).
+ * Stock firmware powers "off" by shutting everything down and sleeping until
+ * the switch comes back, then resets (0x80189e0 / 0x801ac54). The reset matters:
+ * it is what lets the bootloader see PTT held at power-on (flash mode). Any
+ * firmware that ignores PB7 can only be reset by pulling the battery. */
+static volatile uint8_t gK10OffTicks;   /* consecutive 10 ms "switch off" reads, from SysTick */
+
+static bool K10_PowerSwitchOn(void)
+{
+    return GPIO_IsInputPinSet(GPIO_PIN_POWER_SW);
+}
+
+void BOARD_K10_PowerOff(void)
+{
+    LL_TIM_DisableCounter(TIM7);                /* stop backlight PWM DMA */
+    GPIO_ResetOutputPin(GPIO_PIN_BACKLIGHT);
+    GPIO_ResetOutputPin(GPIO_PIN_AUDIO_PATH);   /* amplifier */
+    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);                 /* RGB off */
+    LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6 | LL_GPIO_PIN_5);
+    K10_AllGpioOff();                           /* RX/PA/LNA/BLE/GPS off */
+    BK4819_Sleep();
+    ST7565_FillScreen(0x00);
+
+    ST7565_WriteByte(0xAE);                     /* LCD display off */
+
+    /* Sleep in STOP mode until PB7 rises, as stock 0x80189e0 does (low-power
+     * regulator, SLEEPDEEP, WFE on EXTI line 7 event). After each wake-up the
+     * switch must read "on" 7 times 10 ms apart, then restart through the
+     * bootloader (where PTT selects flash mode). */
+    LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_SYSCFG);
+    LL_EXTI_SetEXTISource(LL_EXTI_CONFIG_PORTB, LL_EXTI_CONFIG_LINE7);
+    LL_EXTI_EnableRisingTrig(LL_EXTI_LINE_7);
+    LL_EXTI_DisableIT(LL_EXTI_LINE_7);
+    LL_EXTI_EnableEvent(LL_EXTI_LINE_7);
+
+    for (;;) {
+        uint8_t on = 0;
+        for (uint8_t i = 0; i < 7; i++) {
+            SYSTEM_DelayMs(10);
+            if (K10_PowerSwitchOn()) on++;
+        }
+        if (on == 7)
+            NVIC_SystemReset();
+
+        LL_EXTI_ClearFlag(LL_EXTI_LINE_7);
+        if (K10_PowerSwitchOn())
+            continue;                           /* rose before the event was armed */
+
+        SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;   /* no tick wake-ups */
+        PWR->CR1 |= PWR_CR1_LPR;                     /* low-power regulator in STOP */
+        SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
+        __SEV();
+        __WFE();                                     /* clears the event just set */
+        __WFE();                                     /* STOP until the PB7 edge */
+        SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
+        SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;
+    }
+}
+
+/* Main loop, every 10 ms: the normal place to power off. */
+void BOARD_K10_PowerPoll10ms(void)
+{
+    if (gK10OffTicks >= 7)
+        BOARD_K10_PowerOff();
+}
+
+/* SysTick ISR, every 10 ms. Screens with their own loops (spectrum, scanners,
+ * apps) do not run APP_TimeSlice10ms; if the main loop has not acted 300 ms
+ * after the switch went off, power off from here. BOARD_K10_PowerOff only uses
+ * busy-wait delays (SysTick VAL polling), so it is safe in this context and
+ * never returns (it ends in a reset). */
+void BOARD_K10_PowerTick10ms(void)
+{
+    if (K10_PowerSwitchOn()) {
+        gK10OffTicks = 0;
+        return;
+    }
+    if (gK10OffTicks < 255)
+        gK10OffTicks++;
+    if (gK10OffTicks >= 7 + 30)
+        BOARD_K10_PowerOff();
+}
+#endif
+
 void BOARD_Init(void)
 {
     BOARD_GPIO_Init();
     /* Blank and initialise the LCD as soon as its GPIOs are available. */
     ST7565_Init();
     BACKLIGHT_InitHardware();
+#ifdef ENABLE_K10
+    /* Powered with the switch off (battery inserted, or reset while off):
+     * stay off until it is switched on. */
+    for (uint8_t i = 0; i < 7 && !K10_PowerSwitchOn(); i++) {
+        SYSTEM_DelayMs(1);
+        if (i == 6)
+            BOARD_K10_PowerOff();
+    }
+#endif
     BOARD_ADC_Init();
 #ifdef ENABLE_VOICE
     VOICE_Init();

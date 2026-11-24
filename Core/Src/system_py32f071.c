@@ -52,8 +52,13 @@
      Internal SRAM. */
 /* #define FORBID_VECT_TAB_MIGRATION */
 /* #define VECT_TAB_SRAM */
-#define VECT_TAB_OFFSET  0x2800 /*!< Vector Table base offset field.
-                                   This value must be a multiple of 0x100. */
+/*!< Vector Table base offset field. This value must be a multiple of 0x100.
+     UV-K10 Pro: 8 KiB bootloader, application at 0x08002000. */
+#ifdef ENABLE_K10
+#define VECT_TAB_OFFSET  0x2000
+#else
+#define VECT_TAB_OFFSET  0x2800
+#endif
 /******************************************************************************/
 /*----------------------------------------------------------------------------
   Clock Variable definitions

@@ -128,10 +128,14 @@ extern uint8_t _Min_Stack_Size;
 
 // Region sizes (must match your linker MEMORY regions)
 #define RAM_SIZE_BYTES     (16u * 1024u)
-#define FLASH_SIZE_BYTES   (118u * 1024u)
-
 // Base address of FLASH — must match ORIGIN(FLASH) in your linker script
+#ifdef ENABLE_K10
+#define FLASH_SIZE_BYTES   (120u * 1024u)
+#define FLASH_BASE         (0x08002000u)
+#else
+#define FLASH_SIZE_BYTES   (118u * 1024u)
 #define FLASH_BASE         (0x08002800u)
+#endif
 
 static inline uint32_t span(const void* a, const void* b)
 {

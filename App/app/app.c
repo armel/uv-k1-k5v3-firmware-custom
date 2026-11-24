@@ -49,6 +49,11 @@
 #include "py32f0xx.h"
 #include "audio.h"
 #include "board.h"
+#ifdef ENABLE_K10
+#include "app/k10_gps.h"
+#include "app/k10_aprs.h"
+#include "driver/k10_ble.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     // #include "bsp/dp32g030/pwmplus.h"
 #endif
@@ -1426,7 +1431,9 @@ void APP_Update(void)
             if (gEeprom.BACKLIGHT_TIME == 0) {
                 if (gBlinkCounter == 0 || gBlinkCounter == 250)
                 {
+#ifndef ENABLE_K10  /* no flashlight on the K10 */
                     GPIO_TogglePin(GPIO_PIN_FLASHLIGHT);
+#endif
                 }
             }
             else
@@ -1799,6 +1806,17 @@ void CheckKeys(void)
 
     // scan the hardware keys
     KEY_Code_t Key = KEYBOARD_Poll();
+#ifdef ENABLE_K10
+    /* K10 A/B, V/M, BAND: KEYBOARD_Poll returns KEY_2/3/1 for them; on the main
+     * screen they act as F+2 / F+3 / F+1 (the digit's release then runs the F
+     * function), elsewhere (menus) they are ignored so they never type digits. */
+    if (KEYBOARD_K10ExtraKey()) {
+        if (gScreenToDisplay == DISPLAY_MAIN)
+            gWasFKeyPressed = true;
+        else
+            Key = KEY_INVALID;
+    }
+#endif
 
     if (Key != KEY_INVALID) // any key pressed
         boot_counter_10ms = 0;   // cancel boot screen/beeps if any key pressed
@@ -1867,6 +1885,49 @@ void APP_TimeSlice10ms(void)
 {
     gNextTimeslice = false;
 
+#ifdef ENABLE_K10
+    BOARD_K10_PowerPoll10ms();
+    K10_GPS_Service10ms();
+
+    K10_APRS_Service10ms();
+    if (gK10KeyShow10ms && --gK10KeyShow10ms == 0)
+        gUpdateDisplay = true;
+    if (gK10KeyShow10ms == 199)
+        gUpdateDisplay = true;     /* a key was just seen: show its code */
+
+    /* K10 beacon key (stock "APRS POS"): short press sends a position beacon,
+     * long press (0.8 s) opens the stored frames ("(HIS)" popup), F + beacon
+     * opens the GNSS status page. */
+    {
+        static uint8_t beaconHeld;
+        const bool beacon = KEYBOARD_K10BeaconDown();
+        if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
+            if (beacon) {
+                if (beaconHeld < 255) beaconHeld++;
+                if (beaconHeld == 80) {
+                    K10_APRS_ShowHistory();
+                    gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
+                }
+            } else if (beaconHeld) {
+                if (beaconHeld < 80) {
+                    if (gWasFKeyPressed) {
+                        HideFKeyIcon();
+                        K10_GPS_Page();
+                        gUpdateStatus  = true;
+                        gUpdateDisplay = true;
+                        GUI_DisplayScreen();
+                    } else {
+                        K10_APRS_Trigger();
+                    }
+                }
+                beaconHeld = 0;
+            }
+        } else {
+            beaconHeld = 0;
+        }
+    }
+#endif
+
     SETTINGS_SaveVfoIndicesFlush();
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -1883,6 +1944,11 @@ void APP_TimeSlice10ms(void)
         UART_HandleCommand(UART_PORT_UART);
         // SCHEDULER_Enable();
     }
+#endif
+#ifdef ENABLE_K10
+    K10_BLE_Service10ms();
+    if (UART_IsCommandAvailable(UART_PORT_BLE))
+        UART_HandleCommand(UART_PORT_BLE);
 #endif
 
     if (gReducedService)
@@ -2046,6 +2112,9 @@ void cancelUserInputModes(void)
 void APP_TimeSlice500ms(void)
 {
     gNextTimeslice_500ms = false;
+#ifdef ENABLE_K10
+    K10_APRS_Tick500ms();
+#endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
         --gActionPickerTimeout_500ms == 0)
@@ -2420,6 +2489,13 @@ static void TX1750_Off(void)
 
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_K10
+    /* stock APRS popup: up/down browse, other keys close it */
+    if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_PopupKey(Key, bKeyPressed, bKeyHeld)) {
+        gUpdateDisplay = true;
+        return;
+    }
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     if (gSleepWakeKey != KEY_INVALID) {
         if (Key == gSleepWakeKey && !bKeyPressed)

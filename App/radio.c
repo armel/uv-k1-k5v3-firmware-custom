@@ -549,8 +549,14 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     // squelch
 
     FREQUENCY_Band_t Band = FREQUENCY_GetBand(pInfo->pRX->Frequency);
+#ifdef ENABLE_K10
+    /* K10: per-band (base, slope) squelch records at stock 0x20000 + band*24 */
+    uint8_t k10_sq[12];
+    PY25Q16_ReadBuffer(0x020000u + (uint32_t)Band * 24u, k10_sq, sizeof(k10_sq));
+#else
     // 0x1E60 : 0x1E00
     uint32_t Base = (Band < BAND4_174MHz) ? 0x010060 : 0x010000;
+#endif
 
     if (gEeprom.SQUELCH_LEVEL == 0)
     {   // squelch == 0 (off)
@@ -564,7 +570,9 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     }
     else
     {   // squelch >= 1
+#ifndef ENABLE_K10
         Base += gEeprom.SQUELCH_LEVEL;           // my eeprom squelch-1
+#endif
                                                  // VHF   UHF
         uint8_t *sq_ptrs[6] = {
             &pInfo->SquelchOpenRSSIThresh,       //  50    10
@@ -576,7 +584,11 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
         };
 
         for(uint8_t i = 0; i < 6; i++) {
+#ifdef ENABLE_K10
+            *sq_ptrs[i] = SETTINGS_K10_SquelchValue(k10_sq, i, gEeprom.SQUELCH_LEVEL);
+#else
             PY25Q16_ReadBuffer(Base + (i * 0x10), sq_ptrs[i], 1);
+#endif
         }
 
         uint16_t noise_open   = pInfo->SquelchOpenNoiseThresh;
@@ -1243,6 +1255,13 @@ void RADIO_PrepareTX(void)
 
     RADIO_SelectCurrentVfo();
 
+#if defined(ENABLE_K10) && !defined(ENABLE_K10_TX)
+    /* First K10 bring-up builds are RX only: the K10 TX path (PA bias, BK4829
+     * GPIO2, power table) has not been verified on hardware yet. */
+    if (true) {
+        State = VFO_STATE_TX_DISABLE;
+    } else
+#endif
     if(TX_freq_check(gCurrentVfo->pTX->Frequency) != 0
 #ifdef ENABLE_FEAT_F4HWN
         && gCurrentVfo->TX_LOCK == true

@@ -32,6 +32,9 @@
 #include "driver/st7565.h"
 #include "frequencies.h"
 #include "functions.h"
+#ifdef ENABLE_K10
+#include "app/k10_aprs.h"
+#endif
 #include "helper/battery.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
@@ -175,6 +178,17 @@ void FUNCTION_Transmit()
     if (gCurrentVfo->DTMF_PTT_ID_TX_MODE == PTT_ID_APOLLO)
         BK4819_PlaySingleTone(2525, 250, 0, gEeprom.DTMF_SIDE_TONE);
 
+#ifdef ENABLE_K10
+    if (gK10AprsTxActive
+#ifdef ENABLE_TX1750
+        && !gTx1750Active
+#endif
+        ) {
+        K10_APRS_RunTx();          /* AFSK beacon, ~1 s, then ends the TX */
+        return;
+    }
+#endif
+
 #ifdef ENABLE_TX1750
     if (gTx1750Active) {
         BK4819_TransmitTone(true, 1750);
@@ -205,6 +219,10 @@ void FUNCTION_Transmit()
 
 void FUNCTION_Select(FUNCTION_Type_t Function)
 {
+#if defined(ENABLE_K10) && !defined(ENABLE_K10_TX)
+    if (Function == FUNCTION_TRANSMIT)   /* RX-only bring-up build, see RADIO_PrepareTX */
+        return;
+#endif
     const FUNCTION_Type_t PreviousFunction = gCurrentFunction;
     const bool bWasPowerSave = PreviousFunction == FUNCTION_POWER_SAVE;
 

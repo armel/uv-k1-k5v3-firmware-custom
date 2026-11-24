@@ -26,7 +26,7 @@ extern uint8_t UART_DMA_Buffer[256];
 void UART_Init(void);
 void UART_Send(const void *pBuffer, uint32_t Size);
 void UART_LogSend(const void *pBuffer, uint32_t Size);
-#ifdef ENABLE_AIRCOPY_UART
+#if defined(ENABLE_AIRCOPY_UART) || defined(ENABLE_K10)
 bool UART_SetBaudRate(uint32_t BaudRate);
 #endif
 

@@ -272,7 +272,11 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     gEeprom.BEEP_CONTROL                 = Data[0] & 1;
     gEeprom.KEY_M_LONG_PRESS_ACTION      = ((Data[0] >> 1) < ACTION_OPT_LEN) ? (Data[0] >> 1) : ACTION_OPT_NONE;
     gEeprom.KEY_1_SHORT_PRESS_ACTION     = (Data[1] < ACTION_OPT_LEN) ? Data[1] : ACTION_OPT_MONITOR;
+#if defined(ENABLE_K10) && defined(ENABLE_SPECTRUM)
+    gEeprom.KEY_1_LONG_PRESS_ACTION      = (Data[2] < ACTION_OPT_LEN) ? Data[2] : ACTION_OPT_SPECTRUM;
+#else
     gEeprom.KEY_1_LONG_PRESS_ACTION      = (Data[2] < ACTION_OPT_LEN) ? Data[2] : ACTION_OPT_NONE;
+#endif
     gEeprom.KEY_2_SHORT_PRESS_ACTION     = (Data[3] < ACTION_OPT_LEN) ? Data[3] : ACTION_OPT_SCAN;
     gEeprom.KEY_2_LONG_PRESS_ACTION      = (Data[4] < ACTION_OPT_LEN) ? Data[4] : ACTION_OPT_NONE;
     gEeprom.SCAN_RESUME_MODE             = (Data[5] < 105)            ? Data[5] : 14;
@@ -513,9 +517,21 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         gSetting_set_inv = 0;
 #endif
+#ifdef ENABLE_K10
+        /* K10: bit 7 of this byte = BLE on (the lock mode only uses low bits) */
+        gSetting_k10_ble = (Data[2] != 0xFF) && (Data[2] & 0x80);
+        gSetting_set_lck = ((Data[2] & 0x7F) < SET_LCK_LEN) ? (Data[2] & 0x7F) : SET_LCK_KEYS;
+#else
         gSetting_set_lck = (Data[2] < SET_LCK_LEN) ? Data[2] : SET_LCK_KEYS;
+#endif
         gSetting_set_met = (tmp >> 2) & 0x01;
         gSetting_set_gui = (tmp >> 3) & 0x01;
+#ifdef ENABLE_K10
+        /* K10: GPS on when this bit is 0. The upstream first-boot reset writes
+         * back an erased 0xFF with only bit 4 cleared (0xEF), so a 1 must mean
+         * "off" or every new install starts with GPS on. */
+        gSetting_k10_gps = ((tmp >> 1) & 0x01) == 0;
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_CTR
         int ctr_value = Data[5] & 0x0F;
@@ -534,9 +550,75 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     #endif
 }
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro calibration lives at physical 0x20000 in the stock layout:
+ *   0x20000 + band*24 : squelch, 6 (base u8, slope s8) pairs in the K5 table
+ *                       order (open/close RSSI, open/close noise, close/open
+ *                       glitch); value = base + slope*(level-1), capped at 127
+ *   0x200A8..0x20167  : TX power .. misc, same format as K5 0x1ED0..0x1F8F
+ *                       (K10 address = K5 offset + 0x20000 - 0x28)
+ * F4HWN reads/writes a K5-format 512 B block at 0x10000, which BankMap puts at
+ * 0xD0000. Build that mirror once from the stock data; the stock calibration
+ * itself is never written. */
+#define K10_CAL_STOCK      0x020000u
+#define K10_CAL_MAGIC_ADDR 0x010200u   /* in the mirror sector, after the 512 B */
+static const uint8_t K10_CAL_MAGIC[8] = { 'K','1','0','C','A','L', 0x01, 0x00 };
+
+uint8_t SETTINGS_K10_SquelchValue(const uint8_t rec[12], unsigned i, unsigned level)
+{
+    int v = (int)rec[2 * i] + (int8_t)rec[2 * i + 1] * ((int)level - 1);
+    if (v < 0)   v = 0;
+    if (v > 127) v = 127;
+    return (uint8_t)v;
+}
+
+static void SETTINGS_K10_InitCalibration(void)
+{
+    uint8_t buf[64];
+
+    PY25Q16_ReadBuffer(K10_CAL_MAGIC_ADDR, buf, sizeof(K10_CAL_MAGIC));
+    if (memcmp(buf, K10_CAL_MAGIC, sizeof(K10_CAL_MAGIC)) == 0)
+        return;
+
+    /* 0x000/0x060: UHF/VHF squelch tables, 6 x 16 B, index = level (from the
+     * 400-470 MHz and 136-174 MHz stock records). radio.c computes the real
+     * per-band values on the K10; these only keep the block K5-shaped. */
+    for (unsigned t = 0; t < 2; t++) {
+        uint8_t rec[12];
+        PY25Q16_ReadBuffer(K10_CAL_STOCK + (t == 0 ? 5u : 2u) * 24u, rec, sizeof(rec));
+        for (unsigned i = 0; i < 6; i++) {
+            uint8_t row[16];
+            for (unsigned l = 0; l < 16; l++)
+                row[l] = (l == 0 || l > 9) ? 0 : SETTINGS_K10_SquelchValue(rec, i, l);
+            PY25Q16_WriteBuffer(0x010000u + t * 0x60u + i * 0x10u, row, sizeof(row), false);
+        }
+    }
+
+    /* 0x0C0/0x0C8: RSSI bar thresholds (no K10 equivalent): -110/-100/-90/-80 dBm */
+    {
+        const uint16_t rssi[8] = { 100, 120, 140, 160, 100, 120, 140, 160 };
+        PY25Q16_WriteBuffer(0x0100C0u, rssi, sizeof(rssi), false);
+    }
+
+    /* 0x0D0..0x1FF: copied 1:1 from stock 0x200A8.. */
+    for (uint32_t off = 0xD0u; off < 0x200u; off += sizeof(buf)) {
+        uint32_t n = 0x200u - off;
+        if (n > sizeof(buf)) n = sizeof(buf);
+        PY25Q16_ReadBuffer(K10_CAL_STOCK + off - 0x28u, buf, n);
+        PY25Q16_WriteBuffer(0x010000u + off, buf, n, false);
+    }
+
+    PY25Q16_WriteBuffer(K10_CAL_MAGIC_ADDR, K10_CAL_MAGIC, sizeof(K10_CAL_MAGIC), false);
+}
+#endif
+
 void SETTINGS_LoadCalibration(void)
 {
 //  uint8_t Mic;
+
+#ifdef ENABLE_K10
+    SETTINGS_K10_InitCalibration();
+#endif
 
     // 0x1EC0
     PY25Q16_ReadBuffer(0x010000 + 0xc0, gEEPROM_RSSI_CALIB[3], 8);
@@ -1191,8 +1273,15 @@ void SETTINGS_SaveSettings(void)
     tmp =   (gSetting_set_inv << 0) |
             (gSetting_set_met << 2) |
             (gSetting_set_gui << 3);
+#ifdef ENABLE_K10
+    tmp |= gSetting_k10_gps ? 0 : (1 << 1);   /* bit 1 unused upstream; 0 = GPS on */
+#endif
 
     State[2] = gSetting_set_lck;
+#ifdef ENABLE_K10
+    if (gSetting_k10_ble)
+        State[2] |= 0x80;
+#endif
     State[5] = ((tmp << 4) | (gSetting_set_ctr & 0x0F));
     State[6] = ((gSetting_set_tot << 4) | (gSetting_set_eot & 0x0F));
     uint8_t set_ptt_scn_sav = gSetting_set_ptt & 0x01;

@@ -25,6 +25,21 @@
 
 #include "driver/bk4819.h"
 #include "driver/bk4819-regs.h"
+#if defined(ENABLE_K10) && !defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
+/* K10 builds have no multiboot (mb_flash.c); keep the CRC-32 the loader and
+ * pack_app.py agree on (zlib). */
+uint32_t MB_Crc32Bytes(const uint8_t *p, uint32_t len)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < len; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+#endif
+
 #ifdef ENABLE_FMRADIO
 #include "driver/bk1080.h"
 #include "app/fm.h"

@@ -34,6 +34,9 @@
 #include "../helper/battery.h"
 #include "../misc.h"
 #include "../settings.h"
+#ifdef ENABLE_K10
+#include "../app/k10_aprs.h"
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN
     #include "../version.h"
@@ -151,6 +154,13 @@ const t_menu_item MenuList[] =
     {"SetRxA",      MENU_SET_AUD       },
 #endif
     {"SetTmr",      MENU_SET_TMR       },
+#ifdef ENABLE_K10
+    {"GPS",         MENU_K10_GPS       },
+    {"BLE",         MENU_K10_BLE       },
+    {"AprsID",      MENU_K10_ASSID     },
+    {"AprsPt",      MENU_K10_APATH     },
+    {"AprsBc",      MENU_K10_ABCN      },
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     {"SetOff",       MENU_SET_OFF      },
 #endif
@@ -500,7 +510,10 @@ const char* const gSubMenu_SCRAMBLER[] =
     X(ACTION_OPT_REMOVE_OFFSET,  "REMOVE\nOFFSET") \
     X(ACTION_OPT_FOXHUNT,        "FOX HUNT") \
     X(ACTION_OPT_BEACON,         "BEACON") \
-    X(ACTION_OPT_TONECALL,       "TONE CALL")
+    X(ACTION_OPT_TONECALL,       "TONE CALL") \
+    X(ACTION_OPT_SPECTRUM,       "SPECTRUM") \
+    X(ACTION_OPT_GPS,            "GPS") \
+    X(ACTION_OPT_BLE,            "BLE")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char *const gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN] =
@@ -564,6 +577,9 @@ uint8_t UI_MENU_GetViewPos(uint8_t id)
 // (ex. SetPwr colle a Power). CAT_ALL n'a pas de liste : il reprend MenuList
 // tel quel, donc ordre et numeros d'origine preserves.
 const char *const CategoryNames[CAT_COUNT] = {
+#ifdef ENABLE_K10
+    [CAT_K10]      = "GPS/BLE",
+#endif
     [CAT_CHANNELS] = "Channels",
     [CAT_SCAN]     = "Scan",
     [CAT_KEYS]     = "Keys",
@@ -628,11 +644,17 @@ static const uint8_t CatAudio[]   = {
 };
 static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
+#ifdef ENABLE_K10
+static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_ASSID, MENU_K10_APATH, MENU_K10_ABCN };
+#endif
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
 
 static const cat_list_t CategoryLists[CAT_COUNT] = {
+#ifdef ENABLE_K10
+    [CAT_K10]      = { CatK10,      ARRAY_SIZE(CatK10)      },
+#endif
     [CAT_CHANNELS] = { CatChannels, ARRAY_SIZE(CatChannels) },
     [CAT_SCAN]     = { CatScan,     ARRAY_SIZE(CatScan)     },
     [CAT_KEYS]     = { CatKeys,     ARRAY_SIZE(CatKeys)     },
@@ -1238,6 +1260,10 @@ void UI_DisplayMenu(void)
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_TMR:
         case MENU_S_PRI:
+#ifdef ENABLE_K10
+        case MENU_K10_GPS:
+        case MENU_K10_BLE:
+#endif
 #endif
             choiceTable = gSubMenu_OFF_ON;
             goto copy_menu_choice;
@@ -1689,6 +1715,18 @@ void UI_DisplayMenu(void)
             choiceTable = gSubMenu_SET_TOT;
             goto copy_menu_choice;
 
+#ifdef ENABLE_K10
+        case MENU_K10_ASSID:
+            sprintf(String, "%s-%d", gK10Aprs.call, (int)gSubMenuSelection);
+            break;
+        case MENU_K10_APATH:
+            strcpy(String, gSubMenuSelection == 0 ? "NONE" : gSubMenuSelection == 1 ? "WIDE1-1" : "WIDE1-1\nWIDE2-1");
+            break;
+        case MENU_K10_ABCN:
+            if (gSubMenuSelection == 0) strcpy(String, "MANUAL");
+            else sprintf(String, "%dmin", (int)gSubMenuSelection);
+            break;
+#endif
         case MENU_SET_CTR:
             #ifdef ENABLE_FEAT_F4HWN_CTR
                 sprintf(String, "%d", gSubMenuSelection);

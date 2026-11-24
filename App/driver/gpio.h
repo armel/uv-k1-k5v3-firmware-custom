@@ -26,6 +26,18 @@
 #define GPIO_PORT(Pin)                  ((GPIO_TypeDef *)(IOPORT_BASE + ((Pin) >> 16)))
 #define GPIO_PIN_MASK(Pin)              (0xffff & (Pin))
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro pin map (from the stock 8.02.16 firmware, see the K10 analysis):
+ * PTT on PC13, backlight on PA13 (on/off GPIO in stock, PWM'd here by DMA),
+ * speaker amplifier on PA6. PB7 is the soft power switch (low = off). */
+enum GPIO_PINS
+{
+    GPIO_PIN_PTT            = GPIO_MAKE_PIN(GPIOC, LL_GPIO_PIN_13),
+    GPIO_PIN_BACKLIGHT      = GPIO_MAKE_PIN(GPIOA, LL_GPIO_PIN_13),
+    GPIO_PIN_AUDIO_PATH     = GPIO_MAKE_PIN(GPIOA, LL_GPIO_PIN_6),
+    GPIO_PIN_POWER_SW       = GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_7),
+};
+#else
 enum GPIO_PINS
 {
     GPIO_PIN_PTT            = GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_10),
@@ -33,6 +45,7 @@ enum GPIO_PINS
     GPIO_PIN_FLASHLIGHT     = GPIO_MAKE_PIN(GPIOC, LL_GPIO_PIN_13),
     GPIO_PIN_AUDIO_PATH     = GPIO_MAKE_PIN(GPIOA, LL_GPIO_PIN_8),
 };
+#endif
 
 static inline void GPIO_SetOutputPin(uint32_t Pin)
 {
@@ -54,14 +67,26 @@ static inline bool GPIO_IsInputPinSet(uint32_t Pin)
     return !!LL_GPIO_IsInputPinSet(GPIO_PORT(Pin), GPIO_PIN_MASK(Pin));
 }
 
+#ifdef ENABLE_K10
+/* Stock K10 switches BK4829 GPIO2 together with the amplifier: it is set when
+ * squelch opens and cleared with PA6 on every TX/RX turnaround. */
+void K10_AudioPathGpio(bool on);
+#endif
+
 static inline void GPIO_EnableAudioPath()
 {
     GPIO_SetOutputPin(GPIO_PIN_AUDIO_PATH);
+#ifdef ENABLE_K10
+    K10_AudioPathGpio(true);
+#endif
 }
 
 static inline void GPIO_DisableAudioPath()
 {
     GPIO_ResetOutputPin(GPIO_PIN_AUDIO_PATH);
+#ifdef ENABLE_K10
+    K10_AudioPathGpio(false);
+#endif
 }
 
 static inline void GPIO_TurnOnBacklight()

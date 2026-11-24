@@ -1,0 +1,17 @@
+#ifndef APP_K10_GPS_H
+#define APP_K10_GPS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* UV-K10 Pro built-in GNSS. The "GPS" setting (menu / side-key action) keeps
+ * the module on in the background; K10_GPS_Page() is the status page. */
+void K10_GPS_Page(void);
+void K10_GPS_SetEnabled(bool on);
+void K10_GPS_Service10ms(void);
+bool K10_GPS_HasFix(void);
+bool K10_GPS_AprsPos(char lat[9], char lon[10]);
+bool K10_GPS_Pos(int32_t *lat_ude, int32_t *lon_ude);
+bool K10_GPS_Utc(uint8_t hms[3]);
+
+#endif

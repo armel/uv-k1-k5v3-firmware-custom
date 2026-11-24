@@ -131,6 +131,13 @@ enum
     MENU_SET_MET,
     MENU_SET_GUI,
     MENU_SET_TMR,
+#ifdef ENABLE_K10
+    MENU_K10_GPS,
+    MENU_K10_BLE,
+    MENU_K10_ASSID,
+    MENU_K10_APATH,
+    MENU_K10_ABCN,
+#endif
     #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
         MENU_SET_SCN,
     #endif
@@ -169,7 +176,10 @@ enum
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
 // Categories (niveau 1) — l'ordre = ordre d'affichage de l'ecran des categories.
 enum {
-    CAT_CHANNELS = 0,
+#ifdef ENABLE_K10
+    CAT_K10,       // GPS / BLE / APRS, first on the K10
+#endif
+    CAT_CHANNELS,
     CAT_SCAN,
     CAT_KEYS,
     CAT_POWER,

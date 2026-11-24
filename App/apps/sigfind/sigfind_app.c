@@ -97,8 +97,16 @@ static inline uint32_t periph(uint32_t base){ __asm__("" : "+l"(base)); return b
 #define ADC_SR_EOC     (1u << 1)
 #define ADC_CR2_START  ((1u << 22) | (1u << 20))   /* SWSTART | EXTTRIG */
 #define SMP8_POS       24u
+#ifdef APP_K10
+/* UV-K10 Pro: RX audio on PB1 = ADC channel 9 (PB1 is set analog by the
+ * resident firmware). The PA4 DAC bias below is harmless there (PA4 is
+ * unconnected on the K10) and is kept to leave the code path identical. */
+#define SMP4_POS       27u
+#define ADC_CH_PA4     9u
+#else
 #define SMP4_POS       12u
 #define ADC_CH_PA4     4u
+#endif
 #define CYC_PER_SAMPLE (48000000u / SW_FS)         /* 5000 */
 
 #define LCD_WIDTH    128

@@ -25,6 +25,11 @@ void     BOARD_GPIO_Init(void);
 void     BOARD_ADC_Init(void);
 void     BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent);
 void     BOARD_Init(void);
+#ifdef ENABLE_K10
+void     BOARD_K10_PowerPoll10ms(void);
+void     BOARD_K10_PowerTick10ms(void);
+void     BOARD_K10_PowerOff(void) __attribute__((noreturn));
+#endif
 
 #endif
 

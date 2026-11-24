@@ -32,6 +32,12 @@
     #include "apps/app_overlay.h"
 #endif
 #include "app/scanner.h"
+#ifdef ENABLE_SPECTRUM
+#include "app/spectrum.h"
+#endif
+#ifdef ENABLE_K10
+#include "app/k10_gps.h"
+#endif
 #include "audio.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "driver/bk1080.h"
@@ -136,6 +142,13 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
+#ifdef ENABLE_SPECTRUM
+    [ACTION_OPT_SPECTRUM] = &ACTION_Spectrum,
+#endif
+#ifdef ENABLE_K10
+    [ACTION_OPT_GPS] = &ACTION_Gps,
+    [ACTION_OPT_BLE] = &ACTION_Ble,
+#endif
 };
 
 static_assert(ARRAY_SIZE(action_opt_table) == ACTION_OPT_LEN);
@@ -146,6 +159,9 @@ static_assert(ACTION_OPT_REMOVE_OFFSET == 21);
 static_assert(ACTION_OPT_FOXHUNT == 22);
 static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
+static_assert(ACTION_OPT_SPECTRUM == 25);
+static_assert(ACTION_OPT_GPS == 26);
+static_assert(ACTION_OPT_BLE == 27);
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -560,6 +576,30 @@ void ACTION_Beacon(void)
 
 
 #ifdef ENABLE_FMRADIO
+#ifdef ENABLE_SPECTRUM
+void ACTION_Spectrum(void)
+{
+    APP_RunSpectrum();
+    gRequestDisplayScreen = DISPLAY_MAIN;
+}
+#endif
+
+#ifdef ENABLE_K10
+void ACTION_Gps(void)
+{
+    K10_GPS_SetEnabled(!gSetting_k10_gps);
+    SETTINGS_SaveSettings();
+    gUpdateStatus = true;
+}
+
+void ACTION_Ble(void)
+{
+    gSetting_k10_ble = !gSetting_k10_ble;
+    SETTINGS_SaveSettings();
+    gUpdateStatus = true;
+}
+#endif
+
 void ACTION_FM(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS

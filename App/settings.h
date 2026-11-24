@@ -135,8 +135,11 @@ enum ACTION_OPT_t {
     ACTION_OPT_FOXHUNT        = 22,
     ACTION_OPT_BEACON         = 23,
     ACTION_OPT_TONECALL       = 24,
+    ACTION_OPT_SPECTRUM       = 25,   /* resident spectrum (ENABLE_SPECTRUM) */
+    ACTION_OPT_GPS            = 26,   /* UV-K10 Pro: toggle the built-in GNSS */
+    ACTION_OPT_BLE            = 27,   /* UV-K10 Pro: toggle the BLE module */
 
-    ACTION_OPT_LEN            = 25
+    ACTION_OPT_LEN            = 28
 };
 
 #ifdef ENABLE_VOICE
@@ -328,6 +331,9 @@ void     SETTINGS_InitEEPROM(bool preserve_display_mode);
 void     SETTINGS_InitEEPROM(void);
 #endif
 void     SETTINGS_LoadCalibration(void);
+#ifdef ENABLE_K10
+uint8_t  SETTINGS_K10_SquelchValue(const uint8_t rec[12], unsigned i, unsigned level);
+#endif
 uint32_t SETTINGS_FetchChannelFrequency(const uint16_t channel);
 bool     SETTINGS_FetchChannelScanInfo(const uint16_t channel, uint32_t *frequency, ModulationMode_t *modulation);
 bool     SETTINGS_FetchChannelScanDisplayInfo(const uint16_t channel, ChannelScanDisplayInfo_t *info);

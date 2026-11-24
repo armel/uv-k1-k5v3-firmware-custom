@@ -29,6 +29,9 @@ enum
 #if defined(ENABLE_USB)
     UART_PORT_VCP,
 #endif
+#if defined(ENABLE_K10)
+    UART_PORT_BLE,      /* UV-K10 Pro BLE module on USART3 (driver/k10_ble.c) */
+#endif
 };
 
 bool UART_IsCommandAvailable(uint32_t Port);

@@ -115,6 +115,24 @@
             }
         },
         {
+            "name": "K10",
+            "inherits": "default",
+            "cacheVariables": {
+                "ENABLE_K10": true,
+                "ENABLE_K10_TX": true,
+                "ENABLE_SPECTRUM": true,
+                "ENABLE_EXTRA_UART_CMD": true,
+                "ENABLE_UART_RW_BK_REGS": true,
+                "ENABLE_NO_HEAP": true,
+                "ENABLE_FMRADIO": true,
+                "ENABLE_FEAT_F4HWN_OVERLAY_APPS": true,
+                "ENABLE_FLASHLIGHT": false,
+                "ENABLE_SWD": false,
+                "EDITION_STRING": "K10",
+                "TARGET": "f4hwn.k10"
+            }
+        },
+        {
             "name": "Fusion",
             "inherits": "default",
             "cacheVariables": {
@@ -220,6 +238,10 @@
         {
             "name": "Custom",
             "configurePreset": "Custom"
+        },
+        {
+            "name": "K10",
+            "configurePreset": "K10"
         },
         {
             "name": "Fusion",

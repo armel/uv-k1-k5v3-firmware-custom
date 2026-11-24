@@ -113,7 +113,7 @@ void UART_Init(void)
     LL_USART_TransmitData8(USARTx, 0);
 }
 
-#ifdef ENABLE_AIRCOPY_UART
+#if defined(ENABLE_AIRCOPY_UART) || defined(ENABLE_K10)
 bool UART_SetBaudRate(uint32_t BaudRate)
 {
     uint32_t timeout = UART_TX_TIMEOUT_ITERATIONS;

@@ -17,7 +17,7 @@ CC=/opt/toolchain/bin/arm-none-eabi-gcc
 OBJCOPY=/opt/toolchain/bin/arm-none-eabi-objcopy
 command -v arm-none-eabi-gcc >/dev/null 2>&1 && { CC=arm-none-eabi-gcc; OBJCOPY=arm-none-eabi-objcopy; }
 
-CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -std=gnu11 -ffreestanding -fno-builtin -fno-common \
+CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Os -std=gnu11 -ffreestanding -fno-builtin -fno-common \
   -fomit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra \
   -fno-jump-tables -fno-move-loop-invariants \
   -fno-reorder-blocks -fno-code-hoisting"        # -32 B, then -24 B (v1.8), same code paths

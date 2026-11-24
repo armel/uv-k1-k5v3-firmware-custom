@@ -43,7 +43,10 @@
 #define PAGE_SIZE 0x100
 
 static uint32_t SectorCacheAddr = 0x1000000;
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY) || \
+    (defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS))
+/* K10 without multiboot: the sector cache is still placed in .bss.mb_workspace
+ * so overlay apps find their 4 KiB execution window at the pinned VMA. */
 /* The restore-only RAM stub is copied over this cache immediately before it
  * erases internal flash. A reset always follows, so the cache is never needed
  * again after the overlay becomes active. */
@@ -71,6 +74,21 @@ void PY25Q16_SetBankBase(uint32_t Base)
 static inline uint32_t BankMap(uint32_t Address)
 {
     return (Address < PY25Q16_BANK_SHARED_FROM) ? (Address + BankBase) : Address;
+}
+#elif defined(ENABLE_K10)
+/* UV-K10 Pro: the stock firmware owns 0x000000-0x02FFFF (settings at
+ * 0x0/0x10000-0x1E000, calibration at 0x20000, APRS logs 0x22000-0x2E000),
+ * 0x45000 (logo), 0x50000-0xA5FFF (incl. the Si4732 SSB patch at 0xA0000) and
+ * 0x1FF000. Move the whole F4HWN low map (config 0x0-0xFFFF, calibration /
+ * logo / RX-TX log 0x10000-0x1FFFF) to the free 0xC0000-0xDFFFF window so the
+ * stock data stays untouched and a later return to stock firmware just works.
+ *   0x00000-0x0FFFF -> 0xC0000   config
+ *   0x10000-0x1FFFF -> 0xD0000   calibration mirror (built from 0x20000 on first
+ *                                boot, see SETTINGS_K10_InitCalibration), logo, log
+ * Addresses >= 0x20000 are physical (stock calibration is read there directly). */
+static inline uint32_t BankMap(uint32_t Address)
+{
+    return (Address < 0x20000u) ? (Address + 0xC0000u) : Address;
 }
 #else
 static inline uint32_t BankMap(uint32_t Address)

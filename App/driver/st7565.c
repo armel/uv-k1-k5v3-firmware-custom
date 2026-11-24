@@ -29,7 +29,11 @@
 #define SPIx SPI1
 
 #define PIN_CS GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_2)
+#ifdef ENABLE_K10
+#define PIN_A0 GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_2)   /* K10: LCD A0 on PF2 (PA6 is the amplifier) */
+#else
 #define PIN_A0 GPIO_MAKE_PIN(GPIOA, LL_GPIO_PIN_6)
+#endif
 
 uint8_t gStatusLine[LCD_WIDTH];
 uint8_t gFrameBuffer[FRAME_LINES][LCD_WIDTH];

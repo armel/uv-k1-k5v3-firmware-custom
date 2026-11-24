@@ -19,8 +19,14 @@
 #include "driver/i2c.h"
 #include "driver/systick.h"
 
+#ifdef ENABLE_K10
+/* K10: BK1080 / Si4732 share a bit-banged bus on PB8/PB9 (PF5/PF6 drive the BK4829) */
+#define PIN_SCL     GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_8)
+#define PIN_SDA     GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_9)
+#else
 #define PIN_SCL     GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_5)
 #define PIN_SDA     GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_6)
+#endif
 
 // CRITICAL FIX: Define I2C timeout to prevent infinite hangs
 // If I2C slave doesn't respond, timeout after this many iterations

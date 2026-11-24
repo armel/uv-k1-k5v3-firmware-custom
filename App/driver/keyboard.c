@@ -133,6 +133,201 @@ bool KEYBOARD_ProcessProtocolByte(ParseState_t *state, uint8_t b)
 }
 #endif
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro keypad (stock scan 0x8018c54): 4 columns PF8/PB4/PB3/PA14 driven
+ * low one at a time, 5 rows PB15/PB14/PB13/PB12/PA8 read with pull-ups.
+ * With every column high, PB15/PB14/PB13 low are the three direct side keys.
+ * Stock key codes 0..15 follow the K5 numbering (10 MENU, 11 UP, 12 DOWN,
+ * 13 EXIT, 14 *, 15 F, 21 PTT, 23 SIDE1, 24 SIDE2). The K10-only keys are
+ * A/B, V/M, BAND (matrix codes 16/17/18) and the beacon key (side code 25).
+ * A/B, V/M and BAND act as the F4HWN F+2 / F+3 / F+1 functions on the main
+ * screen (the main key scan in app.c); which stock code is which key is a guess,
+ * see K10_EXTRA_*. The beacon key does nothing until APRS is ported. */
+/* Physical keys confirmed on hardware 2026-11-24 (user): A/B = 10, V/M = 11,
+ * left = 12, right = 13, MENU = 15, EXIT = 18. 14/16/17 (BAND, F, * / #) are
+ * still to be confirmed with the on-screen key code (K10_KeyDebug). */
+#define K10_EXTRA_AB   KEY_2     /* A/B  -> F+2 */
+#define K10_EXTRA_VM   KEY_3     /* V/M  -> F+3 */
+#define K10_EXTRA_BAND KEY_1     /* BAND -> F+1 */
+#define K10_EXTRA_FLAG 0x80u     /* marks an extra key in keyboard[][] */
+static bool gK10ExtraKey;        /* last KEYBOARD_Poll() result came from an extra key */
+static bool gK10BeaconDown;      /* side key PB13 (stock code 25), from the last poll */
+
+bool KEYBOARD_K10BeaconDown(void)
+{
+    return gK10BeaconDown;
+}
+
+bool KEYBOARD_K10ExtraKey(void)
+{
+    return gK10ExtraKey;
+}
+#define K10_ROWS_B  (LL_GPIO_PIN_15 | LL_GPIO_PIN_14 | LL_GPIO_PIN_13 | LL_GPIO_PIN_12)
+
+static inline void k10_cols_high(void)
+{
+    LL_GPIO_SetOutputPin(GPIOF, LL_GPIO_PIN_8);
+    LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_4 | LL_GPIO_PIN_3);
+    LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_14);
+}
+
+static inline void k10_col_low(unsigned int c)
+{
+    switch (c) {
+        case 0: LL_GPIO_ResetOutputPin(GPIOF, LL_GPIO_PIN_8);  break;
+        case 1: LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_4);  break;
+        case 2: LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_3);  break;
+        default: LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_14); break;
+    }
+}
+
+/* rows as 5 bits, 1 = pressed: bit0 PB15, bit1 PB14, bit2 PB13, bit3 PB12, bit4 PA8 */
+static inline uint32_t read_rows()
+{
+    const uint32_t b = ~LL_GPIO_ReadInputPort(GPIOB) & K10_ROWS_B;
+    const uint32_t a = ~LL_GPIO_ReadInputPort(GPIOA) & LL_GPIO_PIN_8;
+    return ((b >> 15) & 1u) | ((b >> 13) & 2u) | ((b >> 11) & 4u) | ((b >> 9) & 8u) | (a ? 16u : 0u);
+}
+
+static const uint8_t keyboard[5][5] = {
+    /* all columns high: side keys PB15 (stock 24 = SIDE2), PB14 (stock 23 = SIDE1),
+     * PB13 (stock 25 = beacon, not mapped yet) */
+    { KEY_SIDE1,  KEY_SIDE2, KEY_INVALID, KEY_INVALID, KEY_INVALID },   /* user: side 1 / 2 were swapped */
+    /* col PF8:  rows PB15..PA8 = stock 17, 1, 4, 7, 10 */
+    { KEY_MENU,    KEY_1,    KEY_4,       KEY_7,       K10_EXTRA_FLAG | K10_EXTRA_AB },   /* 17 = MENU key (M8) */
+    /* col PB4:  12 (left, user M8: was reversed), 2, 5, 8, 11 (V/M) */
+    { KEY_UP,      KEY_2,    KEY_5,       KEY_8,       K10_EXTRA_FLAG | K10_EXTRA_VM },
+    /* col PB3:  13 (right), 3, 6, 9, - */
+    { KEY_DOWN,    KEY_3,    KEY_6,       KEY_9,       KEY_INVALID },
+    /* col PA14: 18 (EXIT), 14, 0, 15 (MENU), 16 */
+    { KEY_EXIT,    KEY_STAR, KEY_0,       KEY_F,       K10_EXTRA_FLAG | K10_EXTRA_BAND },   /* 15 = '#' (F), 16 = BAND (M8) */
+};
+
+/* stock key codes at the same matrix positions, for the on-screen key test */
+static const uint8_t k10_stock_code[5][5] = {
+    { 24, 23, 25, 0xFF, 0xFF },
+    { 17,  1,  4,  7, 10 },
+    { 12,  2,  5,  8, 11 },
+    { 13,  3,  6,  9, 0xFF },
+    { 18, 14,  0, 15, 16 },
+};
+uint8_t  gK10KeyCode = 0xFF;       /* last stock code seen */
+uint16_t gK10KeyShow10ms;          /* >0: main screen shows it */
+KEY_Code_t KEYBOARD_Poll(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
+    // Serial-injected key: hold it for SHORT or LONG polls depending on press type,
+    // so the debounce counter in app.c reaches the right threshold:
+    //   - Short: key_debounce_10ms (2)  → ProcessKey(key, true, false)
+    //   - Long:  key_repeat_delay_10ms (40) → ProcessKey(key, true, true)
+    // Once the hold count is exhausted we clear it — next call returns KEY_INVALID,
+    // which triggers the release path in app.c naturally.
+    if (gKeyFromSerial != KEY_INVALID) {
+        KEY_Code_t injected  = gKeyFromSerial;
+        uint8_t    threshold = gSerialKeyLong ? SERIAL_KEY_LONG_POLLS : SERIAL_KEY_SHORT_POLLS;
+        if (++gSerialKeyHoldCount >= threshold) {
+            gKeyFromSerial      = KEY_INVALID;
+            gSerialKeyHoldCount = 0;
+            gSerialKeyLong      = 0;
+        }
+        return injected;
+    }
+#endif
+
+    KEY_Code_t Key = KEY_INVALID;
+    gK10ExtraKey = false;
+    gK10BeaconDown = false;
+
+    // Scan all 5 columns - never break early to avoid GPIO state issues
+    for (unsigned int j = 0; j < 5; j++)
+    {
+        uint32_t reg;
+        uint32_t match_count = 0;  // Count consecutive matching reads
+
+        // Set all columns high first
+        k10_cols_high();
+
+        // Clear the specific column we are selecting
+        if (j > 0)
+        {
+            k10_col_low(j - 1);
+        }
+
+        // Debounce: Read rows multiple times and look for stable reads
+        // CRITICAL FIX #1: Proper debounce logic (replaces confusing i *= syntax)
+        // CRITICAL FIX #2: Increased delay from 1µs to 10µs for real keyboard bounce capture
+        // CRITICAL FIX #3: Clear match_count if reads differ (noise detection)
+        reg = 0;
+        for (unsigned int k = 0; k < 8; k++)
+        {
+            SYSTICK_DelayUs(10);  // FIX #2: Increased from 1µs to 10µs
+            uint32_t reg2 = read_rows();
+            
+            // FIX #3: Clear match counter if values don't match
+            if (reg2 != reg)
+            {
+                match_count = 0;
+                reg = reg2;
+            }
+            else
+            {
+                match_count++;
+            }
+            
+            // Success: We have 3 consecutive matching reads = stable signal
+            if (match_count >= 2)
+            {
+                break;  // Debounce complete for this column
+            }
+        }
+
+        // FIX #1: Do NOT break on noise - continue scanning all columns
+        // Only skip key detection if debounce failed, but GPIO state is cleaned
+        if (match_count < 2)
+        {
+            // Debounce failed (too much noise), but continue to next column
+            // This prevents GPIO from staying in invalid state and blocking other columns
+            continue;
+        }
+
+        // Debounce successful, check which row is pressed in this column
+        for (unsigned int i = 0; i < 5; i++)
+        {
+            if ((reg & (1u << i)) && k10_stock_code[j][i] != 0xFF) {
+                gK10KeyCode = k10_stock_code[j][i];
+                gK10KeyShow10ms = 200;
+            }
+            if (j == 0 && i == 2)   /* PB13 side key = beacon: reported separately */
+            {
+                if (reg & (1u << i)) {
+                    /* PB13 is pulled low directly, so every column scan would
+                     * also see it as 4/5/6/0: stop here */
+                    gK10BeaconDown = true;
+                    break;
+                }
+                continue;
+            }
+            if (reg & (1u << i))
+            {
+                gK10ExtraKey = (keyboard[j][i] & K10_EXTRA_FLAG) != 0;
+                Key = (KEY_Code_t)(keyboard[j][i] & ~K10_EXTRA_FLAG);
+                break;
+            }
+        }
+
+        if (Key != KEY_INVALID || gK10BeaconDown)
+        {
+            break;  // Found a valid key, stop scanning
+        }
+    }
+
+    // CRITICAL FIX #4: Always clean up GPIO state - set all columns high at end
+    // This ensures GPIO pins are in a known state even if function exited early due to noise
+    k10_cols_high();
+
+    return Key;
+}
+#else
 #define GPIOx               GPIOB
 #define PIN_MASK_COLS       (LL_GPIO_PIN_6 | LL_GPIO_PIN_5 | LL_GPIO_PIN_4 | LL_GPIO_PIN_3)
 #define PIN_COLS            GPIO_MAKE_PIN(GPIOx, PIN_MASK_COLS)
@@ -267,7 +462,7 @@ KEY_Code_t KEYBOARD_Poll(void)
             }
         }
 
-        if (Key != KEY_INVALID)
+        if (Key != KEY_INVALID || gK10BeaconDown)
         {
             break;  // Found a valid key, stop scanning
         }
@@ -279,10 +474,17 @@ KEY_Code_t KEYBOARD_Poll(void)
 
     return Key;
 }
+#endif // ENABLE_K10
 
 KEY_Code_t KEYBOARD_GetKey(void)
 {
     KEY_Code_t btn = KEYBOARD_Poll();
+#ifdef ENABLE_K10
+    /* KEYBOARD_GetKey serves the modal screens (spectrum, apps, games): the
+     * K10 A/B, V/M, BAND keys mean nothing there (see APP's key scan) */
+    if (gK10ExtraKey)
+        btn = KEY_INVALID;
+#endif
     if (btn == KEY_INVALID && GPIO_IsPttPressed())
     {
         btn = KEY_PTT;

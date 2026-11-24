@@ -37,6 +37,10 @@
 
 #if defined(ENABLE_UART)
 #include "driver/uart.h"
+#ifdef ENABLE_K10
+#include "driver/k10_ble.h"
+#include "app/k10_aprs.h"
+#endif
 #endif
 
 #if defined(ENABLE_USB)
@@ -204,6 +208,11 @@ typedef union
     static UART_Command_t VCP_Command;
     static uint16_t VCP_ReadIndex;
 #endif
+#if defined(ENABLE_K10)
+    static uint32_t BLE_Timestamp;
+    static UART_Command_t BLE_Command;
+    static uint16_t BLE_ReadIndex;
+#endif
 
 // static bool     bIsEncrypted = true;
 #define bIsEncrypted true
@@ -266,6 +275,24 @@ static void SendReply_VCP(void *pReply, uint16_t Size)
 
 static void SendReply(uint32_t Port, void *pReply, uint16_t Size)
 {
+#if defined(ENABLE_K10)
+    if (Port == UART_PORT_BLE)
+    {
+        uint8_t hdr[4] = { 0xAB, 0xCD, (uint8_t)(Size & 0xFFu), (uint8_t)(Size >> 8) };
+        uint8_t ftr[4];
+        uint8_t *pBytes = (uint8_t *)pReply;
+        for (unsigned int i = 0; i < Size; i++)
+            pBytes[i] ^= Obfuscation[i % 16];
+        ftr[0] = Obfuscation[(Size + 0) % 16] ^ 0xFF;
+        ftr[1] = Obfuscation[(Size + 1) % 16] ^ 0xFF;
+        ftr[2] = 0xDC;
+        ftr[3] = 0xBA;
+        K10_BLE_Send(hdr, sizeof(hdr));
+        K10_BLE_Send(pReply, Size);
+        K10_BLE_Send(ftr, sizeof(ftr));
+        return;
+    }
+#endif
 #if defined(ENABLE_USB)
     if (Port == UART_PORT_VCP)
     {
@@ -413,6 +440,12 @@ static void CMD_0514(uint32_t Port, const uint8_t *pBuffer)
         VCP_Timestamp = pCmd->Timestamp;
     }
 #endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        BLE_Timestamp = pCmd->Timestamp;
+    }
+#endif
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     gFmRadioCountdown_500ms = fm_radio_countdown_500ms;
@@ -446,6 +479,12 @@ static void CMD_051B(uint32_t Port, const uint8_t *pBuffer)
     else if (Port == UART_PORT_VCP)
     {
         Timestamp = VCP_Timestamp;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        Timestamp = BLE_Timestamp;
     }
 #endif
     else
@@ -512,6 +551,12 @@ static void CMD_051D(uint32_t Port, const uint8_t *pBuffer)
     else if (Port == UART_PORT_VCP)
     {
         Timestamp = VCP_Timestamp;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        Timestamp = BLE_Timestamp;
     }
 #endif
     else
@@ -761,6 +806,18 @@ bool UART_IsCommandAvailable(uint32_t Port)
         pUART_Command = &VCP_Command;
     }
 #endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        if (!K10_BLE_IsEnabled())
+            return false;
+        DmaLength = K10_BLE_RxPos();
+        ReadBuf = BLE_DMA_Buffer;
+        ReadBufSize = sizeof(BLE_DMA_Buffer);
+        pReadPointer = &BLE_ReadIndex;
+        pUART_Command = &BLE_Command;
+    }
+#endif
     else
     {
         return false;
@@ -873,7 +930,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
            CRC_Calculate(pUART_Command->Buffer, Size) == Crc;
 }
 
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_K10)
 /* Timestamp latched by the device-info handshake (0x0514) for this port. Slot
  * writes/erases require it to match, like the EEPROM write command (CMD_051D). */
 static uint32_t mb_port_timestamp(uint32_t Port)
@@ -885,6 +942,10 @@ static uint32_t mb_port_timestamp(uint32_t Port)
 #if defined(ENABLE_USB)
     if (Port == UART_PORT_VCP)
         return VCP_Timestamp;
+#endif
+#if defined(ENABLE_K10)
+    if (Port == UART_PORT_BLE)
+        return BLE_Timestamp;
 #endif
     (void)Port;
     return 0;
@@ -906,6 +967,12 @@ void UART_HandleCommand(uint32_t Port)
     else if (Port == UART_PORT_VCP)
     {
         pUART_Command = &VCP_Command;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        pUART_Command = &BLE_Command;
     }
 #endif
     else
@@ -1282,6 +1349,45 @@ void UART_HandleCommand(uint32_t Port)
 #endif // ENABLE_FEAT_F4HWN_EXT_FLASH_RW
 #endif
 
+#ifdef ENABLE_K10
+        // ---- K10 APRS config: 0x07A0 write (needs the session timestamp),
+        //      0x07A2 read; both answer 0x07A1 with the stored config ----
+        case 0x07B0:
+        {
+            struct { Header_t h; uint32_t d[10]; } r;
+            r.h.ID = 0x07B1;
+            r.h.Size = sizeof(r.d);
+            K10_BLE_Diag(r.d);
+            SendReply(Port, &r, sizeof(r));
+            break;
+        }
+        case 0x07A0:
+        case 0x07A2:
+        {
+            if (pUART_Command->Header.ID == 0x07A0) {
+                if (pUART_Command->Header.Size < 4u + sizeof(k10_aprs_cfg_t)) break;
+                const uint32_t ts = (uint32_t)pUART_Command->Data[0]
+                                  | ((uint32_t)pUART_Command->Data[1] << 8)
+                                  | ((uint32_t)pUART_Command->Data[2] << 16)
+                                  | ((uint32_t)pUART_Command->Data[3] << 24);
+                if (ts != mb_port_timestamp(Port)) break;
+                memcpy(&gK10Aprs, &pUART_Command->Data[4], sizeof(k10_aprs_cfg_t));
+                K10_APRS_SaveConfig();
+            }
+            struct __attribute__((packed)) {
+                Header_t       Header;
+                k10_aprs_cfg_t Cfg;
+                uint8_t        Pad;
+            } Reply;
+            Reply.Header.ID   = 0x07A1;
+            Reply.Header.Size = sizeof(k10_aprs_cfg_t) + 1u;
+            Reply.Cfg = gK10Aprs;
+            Reply.Pad = 0;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
         // ---- overlay-app slot management ("Apps") -------------------------
         // Parallels the firmware-slot family (0x072x); targets the external-flash
@@ -1417,5 +1523,9 @@ void UART_ServiceCommands(void)
 #ifdef ENABLE_UART
     if (UART_IsCommandAvailable(UART_PORT_UART))
         UART_HandleCommand(UART_PORT_UART);
+#endif
+#if defined(ENABLE_K10)
+    if (UART_IsCommandAvailable(UART_PORT_BLE))
+        UART_HandleCommand(UART_PORT_BLE);
 #endif
 }

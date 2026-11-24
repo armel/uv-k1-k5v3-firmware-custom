@@ -25,6 +25,9 @@
 #include "helper/battery.h"
 #include "misc.h"
 #include "settings.h"
+#ifdef ENABLE_K10
+#include "board.h"
+#endif
 
 #include "driver/backlight.h"
 #include "driver/gpio.h"
@@ -55,6 +58,10 @@ uint32_t SCHEDULER_GetTick10ms(void)
 void SysTick_Handler(void)
 {
     gGlobalSysTickCounter++;
+
+#ifdef ENABLE_K10
+    BOARD_K10_PowerTick10ms();
+#endif
     
     gNextTimeslice = true;
 

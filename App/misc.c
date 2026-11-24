@@ -137,6 +137,10 @@ enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
         uint8_t       gSetting_set_sav = SET_SAV_OFF;
     #endif
     bool          gSetting_set_tmr = 0;
+#ifdef ENABLE_K10
+    bool          gSetting_k10_gps = 0;
+    bool          gSetting_k10_ble = 0;
+#endif
     bool          gSetting_set_ptt_session;
     #ifdef ENABLE_FEAT_F4HWN_DEBUG
         int16_t   gDebug;

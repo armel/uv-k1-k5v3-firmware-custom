@@ -18,6 +18,13 @@ set -euo pipefail
 IMAGE=uvk1-uvk5v3
 APPS_DIR=App/apps
 OUT_DIR=build/Apps
+# APP_TARGET=k10: UV-K10 Pro build (RX audio on PB1 / ADC channel 9 instead of
+# the K1 PA4 tap), written to build/Apps-K10.
+APP_EXTRA_CFLAGS=""
+if [ "${APP_TARGET:-}" = "k10" ]; then
+    APP_EXTRA_CFLAGS="-DAPP_K10"
+    OUT_DIR=build/Apps-K10
+fi
 OVERLAY_MAX=4096
 APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
 
@@ -77,7 +84,7 @@ for app in "${TARGETS[@]}"; do
     # .gitattributes is updated, so normalize the script before Bash reads it.
     if docker run --rm ${TTY_ARG:+"$TTY_ARG"} -u "$(id -u):$(id -g)" \
             -v "$PWD":/work -w "/work/$APPS_DIR/$app" \
-            -e PATH="/opt/toolchain/bin:/usr/bin:/bin" -e APP_VMA="$APP_VMA" \
+            -e PATH="/opt/toolchain/bin:/usr/bin:/bin" -e APP_VMA="$APP_VMA" -e APP_EXTRA_CFLAGS="$APP_EXTRA_CFLAGS" \
             "$IMAGE" bash -c "set -eo pipefail; rm -f -- \"\$1\"; sed 's/\r$//' ./build.sh | bash" \
             bash "$app.map"; then
         appfile=$(ls -1 "$APPS_DIR/$app"/*.app 2>/dev/null | head -1)

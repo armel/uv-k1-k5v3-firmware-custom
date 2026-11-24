@@ -66,6 +66,32 @@ endmacro()
 
 # compile options (see README.md for descriptions)
 
+# UV-K10 Pro board (PY32F071, app at 0x08002000, different pin map; see
+# uv-k10pro/analysis/K10Pro_vs_K1_分析.md). SWD pins are board GPIOs there and
+# the multiboot/flashlight features have no K10 equivalent yet.
+enable_feature(ENABLE_K10
+    app/k10_gps.c
+    driver/si4732.c
+    driver/k10_ble.c
+    app/k10_aprs.c
+    app/k10_aprs_af.c
+    app/k10_aprs_rx.c
+)
+enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:
+                                # GPIO0 RX off, GPIO3/4 band path, GPIO1 PA on,
+                                # PA6 + GPIO2 audio off; same as K5/K1
+if(ENABLE_K10)
+    if(ENABLE_SWD)
+        message(FATAL_ERROR "ENABLE_K10: PA13/PA14 are backlight and keypad column, ENABLE_SWD must be OFF.")
+    endif()
+    if(ENABLE_FLASHLIGHT)
+        message(FATAL_ERROR "ENABLE_K10: the K10 has no flashlight (PC13 is PTT).")
+    endif()
+    if(ENABLE_FEAT_F4HWN_MULTIBOOT)
+        message(FATAL_ERROR "ENABLE_K10: multiboot slots collide with the K10 flash map.")
+    endif()
+endif()
+
 if(ENABLE_FEAT_F4HWN)
     target_compile_definitions(App INTERFACE 
         "AUTHOR_STRING_1=\"${AUTHOR_STRING_1}\""
@@ -218,7 +244,9 @@ enable_feature(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
 enable_feature(ENABLE_FEAT_F4HWN_OVERLAY_INFO
     stack_usage.c
 )
-if(ENABLE_FEAT_F4HWN_OVERLAY_APPS AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY)
+if(ENABLE_FEAT_F4HWN_OVERLAY_APPS AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY AND NOT ENABLE_K10)
+    # K10: the bootloader flashes firmware itself, so there is no multiboot; the
+    # overlay only needs the 4 KiB workspace (py25q16.c) and MB_Crc32Bytes.
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_OVERLAY_APPS requires ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY (the 4 KiB overlay workspace).")
 endif()
 if(ENABLE_FEAT_F4HWN_OVERLAY_BEAM AND NOT ENABLE_FEAT_F4HWN_OVERLAY_APPS)

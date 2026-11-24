@@ -21,6 +21,9 @@
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_tim.h"
 #include "driver/gpio.h"
+#ifdef ENABLE_K10
+#include "driver/bk4819.h"
+#endif
 #include "driver/systick.h"
 #include "settings.h"
 #include "external/printf/printf.h"
@@ -89,6 +92,9 @@ static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness);
 
 void BACKLIGHT_InitHardware()
 {
+#ifdef ENABLE_K10
+    return;   /* K10: RGB LCD backlight + PA13 keypad light, plain GPIO */
+#endif
     LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM7);
     LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
 
@@ -245,6 +251,10 @@ bool BACKLIGHT_IsOn()
 
 static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness)
 {
+#ifdef ENABLE_K10
+    K10_RgbState(0x80u, brightness != 0);
+    return;
+#endif
     // printf("BL: %d\n", brigtness);
 
     if (0 == brightness)

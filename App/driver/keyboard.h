@@ -81,6 +81,12 @@ bool KEYBOARD_ProcessProtocolByte(ParseState_t *state, uint8_t b);
 #endif
 
 KEY_Code_t KEYBOARD_Poll(void);
+#ifdef ENABLE_K10
+bool       KEYBOARD_K10BeaconDown(void);
+extern uint8_t  gK10KeyCode;
+extern uint16_t gK10KeyShow10ms;
+bool       KEYBOARD_K10ExtraKey(void);   /* last poll came from A/B, V/M or BAND */
+#endif
 KEY_Code_t KEYBOARD_GetKey(void);
 
 void HideFKeyIcon(void);

@@ -319,6 +319,16 @@ void UI_DisplayStatus()
     x += sizeof(gFontPttClassic) + 5u;
 #endif
 
+#ifdef ENABLE_K10
+    // K10 BLE module powered: bluetooth rune
+    if (gSetting_k10_ble) {
+        static const uint8_t bt[] = { 0x14, 0x08, 0x7F, 0x2A, 0x14 };
+        memcpy(line + x, bt, sizeof(bt));
+        x1 = x + sizeof(bt) + 1u;
+    }
+    x += 5u + 3u;
+#endif
+
     x = MAX(x1, 69u);
 
     const void *src = NULL;   // Pointer to the font/bitmap to copy

@@ -45,6 +45,9 @@
 #include "ui/helper.h"
 #include "ui/inputbox.h"
 #include "ui/main.h"
+#ifdef ENABLE_K10
+#include "app/k10_aprs.h"
+#endif
 #include "ui/ui.h"
 #include "audio.h"
 #include "menu.h"
@@ -1447,6 +1450,13 @@ void UI_DisplayMain(void)
 {
     char               String[22];
 
+#ifdef ENABLE_K10
+    if (K10_APRS_PopupActive()) {      /* stock: popup replaces the main screen */
+        K10_APRS_DrawPopup();
+        return;
+    }
+#endif
+
     center_line = CENTER_LINE_NONE;
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     gFullWatchArrowsVisible = false;
@@ -2577,5 +2587,12 @@ void UI_DisplayMain(void)
     //#endif
 #endif
 
+#ifdef ENABLE_K10
+    /* temporary key test: stock key code of the last key, 2 s */
+    if (gK10KeyShow10ms && gK10KeyCode != 0xFF) {
+        sprintf(String, "K%u", (unsigned)gK10KeyCode);
+        UI_PrintStringSmallBold(String, 104, 0, 6);
+    }
+#endif
     ST7565_BlitFullScreen();
 }
