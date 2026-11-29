@@ -17,6 +17,10 @@
 #include <string.h>
 
 #include "app/app.h"
+#ifdef ENABLE_K10
+#include "driver/k10_ble.h"
+#include "app/k10_gps.h"
+#endif
 #include "app/chFrScanner.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
 #include "app/rxtx_log.h"
@@ -32,6 +36,7 @@
 #include "driver/keyboard.h"
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
+#include "font.h"
 #include "functions.h"
 #include "helper/battery.h"
 #include "misc.h"
@@ -73,6 +78,13 @@ static __attribute__((always_inline)) inline void UI_DrawStatusBattery(uint8_t *
 
     UI_DrawBattery(line + x, gBatteryDisplayLevel, gLowBatteryBlink);
 
+#ifdef ENABLE_K10
+    /* stock K10: voltage with one decimal ("7.5"), no percentage */
+    if (gSetting_battery_text != 0) {
+        const uint16_t voltage = MIN(gBatteryVoltageAverage + 5u, 999);
+        sprintf(str, "%u.%u", voltage / 100, (voltage % 100) / 10);
+    } else
+#endif
     if (gSetting_battery_text == 1) {
         const uint16_t voltage = MIN(gBatteryVoltageAverage, 999);
         sprintf(str, "%u.%02u", voltage / 100, voltage % 100);
@@ -82,7 +94,7 @@ static __attribute__((always_inline)) inline void UI_DrawStatusBattery(uint8_t *
         return;
     }
 
-    x -= 7 * strlen(str);
+    x -= FONT_SMALL_PITCH * strlen(str);
     UI_PrintStringSmallBufferNormal(str, line + x);
 }
 
@@ -303,7 +315,11 @@ void UI_DisplayStatus()
         memcpy(line + x, gFontVox, sizeof(gFontVox));
         x1 = x + sizeof(gFontVox) + 1u;
     }
+#ifdef ENABLE_K10
+    x += sizeof(gFontVox) + 4u;   /* K10: BT + G need the room before F / voltage */
+#else
     x += sizeof(gFontVox) + 5u;
+#endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -316,20 +332,45 @@ void UI_DisplayStatus()
         memcpy(line + x, src, sizeof(gFontPttClassic));
         x1 = x + sizeof(gFontPttClassic) + 1u;
     }
+#ifdef ENABLE_K10
+    x += sizeof(gFontPttClassic) + 4u;
+#else
     x += sizeof(gFontPttClassic) + 5u;
+#endif
 #endif
 
 #ifdef ENABLE_K10
-    // K10 BLE module powered: bluetooth rune
+    // K10 BLE module powered: bluetooth rune, white background; inverted
+    // (white on black) while a phone is connected (as K1 APRS r87)
     if (gSetting_k10_ble) {
         static const uint8_t bt[] = { 0x14, 0x08, 0x7F, 0x2A, 0x14 };
         memcpy(line + x, bt, sizeof(bt));
+        if (K10_BLE_Linked())
+            for (uint8_t i = 0; i < 7; i++)
+                line[x - 1 + i] ^= 0x7F;
         x1 = x + sizeof(bt) + 1u;
     }
-    x += 5u + 3u;
+    x += 5u + 2u;
+
+    // K10 GPS on: "G"; inverted (white on black) once it has a fix
+    if (gSetting_k10_gps) {
+        static const uint8_t g[] = { 0x3E, 0x41, 0x49, 0x49, 0x3A };
+        memcpy(line + x, g, sizeof(g));
+        if (K10_GPS_HasFix())
+            for (uint8_t i = 0; i < 7; i++)
+                line[x - 1 + i] ^= 0x7F;
+        x1 = x + sizeof(g) + 1u;
+    }
+    x += 5u + 2u;
 #endif
 
+#ifdef ENABLE_K10
+    /* VOX 51, PTT 67, BT 67-71, G 74-78 (fix box 73-79): F / lock / mute (up to
+     * 12 px) then fits in 81-92, before the voltage text at 93 */
+    x = MAX(x1, 67u);
+#else
     x = MAX(x1, 69u);
+#endif
 
     const void *src = NULL;   // Pointer to the font/bitmap to copy
     size_t size = 0;          // Size of the font/bitmap

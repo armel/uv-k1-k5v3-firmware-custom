@@ -47,6 +47,8 @@
 #include "ui/main.h"
 #ifdef ENABLE_K10
 #include "app/k10_aprs.h"
+#include "app/k10_clock.h"
+extern int16_t gK10VfoRssi[2];
 #endif
 #include "ui/ui.h"
 #include "audio.h"
@@ -71,6 +73,15 @@ center_line_t center_line = CENTER_LINE_NONE;
     {
         return (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF) && (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF);
     }
+#ifdef ENABLE_K10
+    /* as K1 APRS r84: single watch keeps the centre line on line 3 like dual
+     * watch; lines 4-6 carry the last APRS station and the date / time */
+    #define MAIN_CENTER_LN(mo, dw)  (dw)
+    #define MO_APRS                 true
+#else
+    #define MAIN_CENTER_LN(mo, dw)  (isMainOnly() ? (mo) : (dw))
+    #define MO_APRS                 false
+#endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_SCAN_PROGRESS
@@ -107,7 +118,7 @@ static uint8_t  gScanListNameCountdown_10ms;
 static void UI_MAIN_DrawCenterBoldLine(const char *text, uint8_t start)
 {
 #ifdef ENABLE_FEAT_F4HWN
-    const uint8_t line = isMainOnly() ? 5 : 3;
+    const uint8_t line = MAIN_CENTER_LN(5, 3);
 #else
     const uint8_t line = 3;
 #endif
@@ -663,8 +674,8 @@ static bool UI_DrawScanProgress(void)
     uint8_t extra_offset = 0;
 
 #ifdef ENABLE_FEAT_F4HWN
-    line = isMainOnly() ? 5 : 3;
-    const uint8_t text_y = isMainOnly() ? 41 : 25;
+    line = MAIN_CENTER_LN(5, 3);
+    const uint8_t text_y = MAIN_CENTER_LN(41, 25);
     GUI_DisplaySmallest(text, 2, text_y, false, true);
 
     if (show_priority_label) {
@@ -797,15 +808,7 @@ void UI_DisplayAudioBar(void)
         RxBlinkLed = 0;
         RxBlinkLedCounter = 0;
         BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
-        unsigned int line;
-        if (isMainOnly())
-        {
-            line = 5;
-        }
-        else
-        {
-            line = 3;
-        }
+        unsigned int line = MAIN_CENTER_LN(5, 3);
 #else
         const unsigned int line = 3;
 #endif
@@ -941,7 +944,7 @@ void UI_DisplayAudioScopeOverlay(const uint8_t line, const bool active)
 #ifdef ENABLE_FEAT_F4HWN_AUDIO_SCOPE
 void UI_DisplayAudioScope(void)
 {
-    const unsigned int line = isMainOnly() ? 5u : 3u;
+    const unsigned int line = MAIN_CENTER_LN(5u, 3u);
 
     /* Keep MAIN's original gating and side effects outside the shared renderer. */
     if (gCurrentFunction != FUNCTION_TRANSMIT) {
@@ -1003,21 +1006,17 @@ void DisplayRSSIBar(const bool now)
     };
     */
 
-    unsigned int line;
-    if (isMainOnly())
-    {
-        line = 5;
-    }
-    else
-    {
-        line = 3;
-    }
+    unsigned int line = MAIN_CENTER_LN(5, 3);
 
     //char rx[4];
     //sprintf(String, "%d", RxBlink);
     //UI_PrintStringSmallBold(String, 80, 0, RxLine);
 
-    if(RxLine >= 0 && center_line != CENTER_LINE_IN_USE)
+    if(RxLine >= 0 && center_line != CENTER_LINE_IN_USE
+#ifdef ENABLE_K10
+       && FUNCTION_IsRx()      /* idle redraws every 0.5 s: blink the arrow only while receiving */
+#endif
+      )
     {
         static bool clean = false;
         uint8_t *p_line0 = gFrameBuffer[RxLine + 0];
@@ -1133,10 +1132,7 @@ void DisplayRSSIBar(const bool now)
     else
     {
         sprintf(str, "% 4d %s", display_rssi_dBm, "dBm");
-        if(isMainOnly())
-            GUI_DisplaySmallest(str, 2, 41, false, true);
-        else
-            GUI_DisplaySmallest(str, 2, 25, false, true);
+        GUI_DisplaySmallest(str, 2, MAIN_CENTER_LN(41, 25), false, true);
     }
 
     if(overS9Bars == 0) {
@@ -1247,12 +1243,57 @@ void UI_MAIN_TimeSlice10ms(void)
 }
 #endif
 
+#ifdef ENABLE_K10
+/* K1 APRS r84 single-watch lines: 4 = last station with a position (left) and
+ * bearing / distance (right), 5 = its position, 6 = local date and time (left),
+ * "VFO A" stays at x >= 105. */
+static bool aprs_lines_on;
+static void UI_MAIN_DrawAprsLines(bool now)
+{
+    char call[12], pos[22], dist[12], t[16];
+    memset(gFrameBuffer[4], 0, 2u * LCD_WIDTH);
+#ifdef ENABLE_SCAN_RANGES
+    const bool time_ln = !gScanRangeStart;       /* scan range: line 6 holds its sub-tone */
+#else
+    const bool time_ln = true;
+#endif
+    if (time_ln)
+        memset(gFrameBuffer[6], 0, 104);
+    if (K10_APRS_LastPos(call, pos, dist)) {
+        UI_PrintStringSmallNormal(call, 2, 0, 4);
+        const uint8_t n = (uint8_t)strlen(dist);
+        if (n)
+            UI_PrintStringSmallNormal(dist, (uint8_t)(LCD_WIDTH - n * FONT_SMALL_PITCH), 0, 4);
+        UI_PrintStringSmallNormal(pos, 2, 0, 5);
+    }
+    if (time_ln && K10_Clock_Utc()) {
+        k10_tm_t tm;                             /* straight from the RTC, local time */
+        K10_Clock_Split(K10_Clock_Local(), &tm);
+        sprintf(t, "%02u-%02u %02u:%02u", tm.month, tm.day, tm.hour, tm.min);
+        UI_PrintStringSmallNormal(t, 2, 0, 6);
+    }
+    aprs_lines_on = true;
+    if (now) {
+        ST7565_BlitLine(4);
+        ST7565_BlitLine(5);
+        if (time_ln) ST7565_BlitLine(6);
+    }
+}
+#endif
+
 void UI_MAIN_TimeSlice500ms(void)
 {
     if(gScreenToDisplay==DISPLAY_MAIN) {
 #ifdef ENABLE_AGC_SHOW_DATA
         UI_MAIN_PrintAGC(true);
         return;
+#endif
+#ifdef ENABLE_K10
+        /* single watch: RSSI also refreshed while idle, the time line follows */
+        if (!FUNCTION_IsRx() && center_line == CENTER_LINE_RSSI && !gUpdateDisplay)
+            DisplayRSSIBar(true);
+        if (aprs_lines_on && !gUpdateDisplay)
+            UI_MAIN_DrawAprsLines(true);
 #endif
 
         if(FUNCTION_IsRx()) {
@@ -1448,9 +1489,23 @@ static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 
 void UI_DisplayMain(void)
 {
+#ifdef ENABLE_K10
+    aprs_lines_on = false;
+#endif
     char               String[22];
 
 #ifdef ENABLE_K10
+    /* full-screen K10 pages: keep the 0.5 s RSSI / RX-arrow refresh off them */
+    if (K10_Clock_EditActive() || K10_APRS_CmntEditActive() || K10_APRS_PopupActive())
+        center_line = CENTER_LINE_IN_USE;
+    if (K10_Clock_EditActive()) {
+        K10_Clock_EditDraw();
+        return;
+    }
+    if (K10_APRS_CmntEditActive()) {
+        K10_APRS_CmntEditDraw();
+        return;
+    }
     if (K10_APRS_PopupActive()) {      /* stock: popup replaces the main screen */
         K10_APRS_DrawPopup();
         return;
@@ -1506,7 +1561,7 @@ void UI_DisplayMain(void)
         return;
     }
 #else
-    UI_DisplayUnlockKeyboard(isMainOnly() ? 5 : 3);
+    UI_DisplayUnlockKeyboard(MAIN_CENTER_LN(5, 3));
 #endif
 
     unsigned int activeTxVFO = gRxVfoIsActive ? gEeprom.RX_VFO : gEeprom.TX_VFO;
@@ -2002,7 +2057,7 @@ void UI_DisplayMain(void)
                         }
                         else {
 #ifdef ENABLE_FEAT_F4HWN
-                            if (isMainOnly())
+                            if (isMainOnly() && !MO_APRS)
                             {
                                 String[10] = 0;
                                 UI_PrintString(String, 33, 0, line, 8);
@@ -2022,7 +2077,7 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-                            if (isMainOnly())
+                            if (isMainOnly() && !MO_APRS)
                             {
                                 UI_FormatFrequency(frequency, String);
                                 if(frequency < _1GHz_in_KHz) {
@@ -2472,8 +2527,37 @@ void UI_DisplayMain(void)
         else
 #endif
 
+#ifdef ENABLE_K10
+        /* stock K10, dual watch idle: both channels' signal level, "A-128  B-130" */
+        if (!rx && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && !isMainOnly() &&
+            gCurrentFunction != FUNCTION_TRANSMIT && gKeypadLocked == 0) {
+            center_line = CENTER_LINE_IN_USE;
+            for (uint8_t v = 0; v < 2; v++) {
+                if (gK10VfoRssi[v] > -200)
+                    sprintf(String, "%c%d", 'A' + v, gK10VfoRssi[v]);
+                else
+                    sprintf(String, "%c---", 'A' + v);
+                UI_PrintStringSmallNormal(String, v ? 48 : 2, 0, 3);
+            }
+            /* local time HH:MM, right aligned (K1 APRS r85) */
+            if (K10_Clock_Utc()) {          /* RTC (LSE), runs through power-off */
+                k10_tm_t tm;
+                K10_Clock_Split(K10_Clock_Local(), &tm);
+                sprintf(String, "%02u:%02u", tm.hour, tm.min);
+                UI_PrintStringSmallNormal(String, LCD_WIDTH - 5 * FONT_SMALL_PITCH, 0, 3);
+            }
+        }
+        else
+#endif
 #ifdef ENABLE_RSSI_BAR
-        if (rx) {
+        if (rx
+#ifdef ENABLE_K10
+            /* single watch: the centre line always shows the RSSI (refreshed every
+             * 0.5 s like the dual-watch A/B line); live DTMF takes it over */
+            || (isMainOnly() && gCurrentFunction != FUNCTION_TRANSMIT && gKeypadLocked == 0 &&
+                !(gSetting_live_DTMF_decoder && gDTMF_RX_live[0] != 0))
+#endif
+           ) {
             center_line = CENTER_LINE_RSSI;
             DisplayRSSIBar(false);
         }
@@ -2502,14 +2586,7 @@ void UI_DisplayMain(void)
 
                     sprintf(String, "DTMF %s", gDTMF_RX_live + idx);
 #ifdef ENABLE_FEAT_F4HWN
-                    if (isMainOnly())
-                    {
-                        UI_PrintStringSmallNormal(String, 2, 0, 5);
-                    }
-                    else
-                    {
-                        UI_PrintStringSmallNormal(String, 2, 0, 3);
-                    }
+                    UI_PrintStringSmallNormal(String, 2, 0, MAIN_CENTER_LN(5, 3));
 #else
                     UI_PrintStringSmallNormal(String, 2, 0, 3);
 
@@ -2560,6 +2637,9 @@ void UI_DisplayMain(void)
     //#endif
     if (isMainOnly() && !gDTMF_InputMode)
     {
+#ifdef ENABLE_K10
+        UI_MAIN_DrawAprsLines(false);
+#endif
         sprintf(String, "VFO %s", activeTxVFO ? "B" : "A");
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -2588,11 +2668,6 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_K10
-    /* temporary key test: stock key code of the last key, 2 s */
-    if (gK10KeyShow10ms && gK10KeyCode != 0xFF) {
-        sprintf(String, "K%u", (unsigned)gK10KeyCode);
-        UI_PrintStringSmallBold(String, 104, 0, 6);
-    }
 #endif
     ST7565_BlitFullScreen();
 }

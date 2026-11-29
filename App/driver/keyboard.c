@@ -195,10 +195,10 @@ static const uint8_t keyboard[5][5] = {
     { KEY_SIDE1,  KEY_SIDE2, KEY_INVALID, KEY_INVALID, KEY_INVALID },   /* user: side 1 / 2 were swapped */
     /* col PF8:  rows PB15..PA8 = stock 17, 1, 4, 7, 10 */
     { KEY_MENU,    KEY_1,    KEY_4,       KEY_7,       K10_EXTRA_FLAG | K10_EXTRA_AB },   /* 17 = MENU key (M8) */
-    /* col PB4:  12 (left, user M8: was reversed), 2, 5, 8, 11 (V/M) */
-    { KEY_UP,      KEY_2,    KEY_5,       KEY_8,       K10_EXTRA_FLAG | K10_EXTRA_VM },
+    /* col PB4:  12 (left = DOWN: values/frequency; app.c swaps it in menu lists), 2, 5, 8, 11 (V/M) */
+    { KEY_DOWN,    KEY_2,    KEY_5,       KEY_8,       K10_EXTRA_FLAG | K10_EXTRA_VM },
     /* col PB3:  13 (right), 3, 6, 9, - */
-    { KEY_DOWN,    KEY_3,    KEY_6,       KEY_9,       KEY_INVALID },
+    { KEY_UP,      KEY_3,    KEY_6,       KEY_9,       KEY_INVALID },
     /* col PA14: 18 (EXIT), 14, 0, 15 (MENU), 16 */
     { KEY_EXIT,    KEY_STAR, KEY_0,       KEY_F,       K10_EXTRA_FLAG | K10_EXTRA_BAND },   /* 15 = '#' (F), 16 = BAND (M8) */
 };
@@ -462,7 +462,7 @@ KEY_Code_t KEYBOARD_Poll(void)
             }
         }
 
-        if (Key != KEY_INVALID || gK10BeaconDown)
+        if (Key != KEY_INVALID)
         {
             break;  // Found a valid key, stop scanning
         }

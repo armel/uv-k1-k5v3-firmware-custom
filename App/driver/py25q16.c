@@ -86,9 +86,10 @@ static inline uint32_t BankMap(uint32_t Address)
  *   0x10000-0x1FFFF -> 0xD0000   calibration mirror (built from 0x20000 on first
  *                                boot, see SETTINGS_K10_InitCalibration), logo, log
  * Addresses >= 0x20000 are physical (stock calibration is read there directly). */
+static bool gNoBankMap;   /* PY25Q16_WriteBufferPhys: stock-protocol writes by physical address */
 static inline uint32_t BankMap(uint32_t Address)
 {
-    return (Address < 0x20000u) ? (Address + 0xC0000u) : Address;
+    return (Address < 0x20000u && !gNoBankMap) ? (Address + 0xC0000u) : Address;
 }
 #else
 static inline uint32_t BankMap(uint32_t Address)
@@ -315,7 +316,7 @@ void PY25Q16_ReadBuffer(uint32_t Address, void *pBuffer, uint32_t Size)
     ReadBufferRaw(BankMap(Address), pBuffer, Size);
 }
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_K10)
 // Raw physical read bypassing the active config-bank mapping (BankMap).
 void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size)
 {
@@ -442,6 +443,16 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
     // CRITICAL FIX #3: Ensure all writes complete before function returns
     WaitWIP();
 }
+
+#ifdef ENABLE_K10
+/* Read-modify-write by physical address (stock K10 protocol 0x02C5). */
+void PY25Q16_WriteBufferPhys(uint32_t Address, const void *pBuffer, uint32_t Size)
+{
+    gNoBankMap = true;
+    PY25Q16_WriteBuffer(Address, pBuffer, Size, false);
+    gNoBankMap = false;
+}
+#endif
 
 void PY25Q16_SectorErase(uint32_t Address)
 {

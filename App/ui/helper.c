@@ -51,11 +51,24 @@ void UI_GenerateChannelStringEx(char *pString, const bool bShowPrefix, const uin
 void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *font)
 {
     const size_t Length = strlen(pString);
-    const unsigned int char_spacing = FONT_SMALL_WIDTH + 1u;
+    const unsigned int char_spacing = FONT_SMALL_PITCH;
+#ifdef ENABLE_K10
+#ifdef ENABLE_SMALL_BOLD
+    if (font != gFontSmallBoldPacked)   /* bold keeps the F4HWN bold font (7 px pitch) */
+#endif
+    {                                   /* normal: the stock K10 font, 6 px pitch */
+    for (size_t i = 0; i < Length; i++) {
+        const uint8_t c = (uint8_t)pString[i];
+        if (c > ' ' && c <= 127)
+            memcpy(buffer + i * char_spacing, gFontSmallK10[c - 33], 5);
+    }
+    return;
+    }
+#endif
     for (size_t i = 0; i < Length; i++) {
         const unsigned int index = pString[i] - ' ' - 1;
         if (pString[i] > ' ' && pString[i] < 127) {
-            const uint32_t offset = i * char_spacing + 1;
+            const uint32_t offset = i * (FONT_SMALL_WIDTH + 1u) + 1;
             uint16_t bit = index * FONT_SMALL_WIDTH * 7u;
 
             for (uint8_t column = 0; column < FONT_SMALL_WIDTH; column++) {
@@ -92,7 +105,11 @@ void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Lin
 void UI_PrintStringSmall(const char *pString, uint8_t Start, uint8_t End, uint8_t Line, const uint8_t *font)
 {
     const size_t Length = strlen(pString);
-    const unsigned int char_spacing = FONT_SMALL_WIDTH + 1u;
+    unsigned int char_spacing = FONT_SMALL_PITCH;
+#if defined(ENABLE_K10) && defined(ENABLE_SMALL_BOLD)
+    if (font == gFontSmallBoldPacked)
+        char_spacing = FONT_SMALL_WIDTH + 1u;
+#endif
 
     if (End > Start) {
         Start += (((End - Start) - Length * char_spacing) + 1) / 2;
@@ -114,7 +131,7 @@ void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_
 
     // Now invert the framebuffer bits for the rendered area
     uint8_t len = strlen(pString);
-    uint8_t char_width = 7; // small font is typically 6px wide
+    uint8_t char_width = FONT_SMALL_PITCH;
 
     uint8_t x_start = Start;
     uint8_t x_end   = Start + (len * char_width) + 1;

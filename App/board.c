@@ -21,6 +21,9 @@
     #include "app/fm.h"
 #endif
 #include "board.h"
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    #include "apps/app_overlay.h"
+#endif
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_gpio.h"
 #include "py32f071_ll_rcc.h"
@@ -140,6 +143,10 @@ void BOARD_GPIO_Init(void)
     // BK1080 / Si4732 I2C: PB8 SCL, PB9 SDA
     InitStruct.Pin = LL_GPIO_PIN_9 | LL_GPIO_PIN_8;
     LL_GPIO_Init(GPIOB, &InitStruct);
+    /* slow edges: at VERY_HIGH the SCL edges ring and the Si4732 counts extra
+     * clocks (multi-byte reads fall to 0xFF mid-transfer); pull-up on SDA */
+    LL_GPIO_SetPinSpeed(GPIOB, LL_GPIO_PIN_9 | LL_GPIO_PIN_8, LL_GPIO_SPEED_FREQ_LOW);
+    LL_GPIO_SetPinPull(GPIOB, LL_GPIO_PIN_9, LL_GPIO_PULL_UP);
 #endif
 
     // PF9 BK4829 CS, PF8 keypad col, PF6/PF5 BK4829 SDA/SCK, PF2 LCD A0
@@ -269,6 +276,11 @@ void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
         return;
     }
 #endif
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    /* An overlay app may hold the ADC on PA4 (RX audio capture): the battery
+     * channel back for this conversion, whoever asks for it. */
+    const bool capture = APP_AfCaptureYieldAdc();
+#endif
     LL_ADC_REG_StartConversionSWStart(ADC1);
     while (!LL_ADC_IsActiveFlag_EOS(ADC1))
         ;
@@ -276,6 +288,10 @@ void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
 
     *pVoltage = LL_ADC_REG_ReadConversionData12(ADC1);
     *pCurrent = 0;
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    if (capture)
+        APP_AfCaptureResumeAdc();
+#endif
 }
 
 #ifdef ENABLE_K10
@@ -301,6 +317,13 @@ void BOARD_K10_PowerOff(void)
     LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6 | LL_GPIO_PIN_5);
     K10_AllGpioOff();                           /* RX/PA/LNA/BLE/GPS off */
     BK4819_Sleep();
+    /* UART lines to the now unpowered BLE (PB10/PB11) and GPS (PA9/PA10)
+     * modules: analog, so the idle-high TX pins do not back-feed them through
+     * the night (stock returns PB10 to an input when BLE is off) */
+    LL_GPIO_SetPinMode(GPIOB, LL_GPIO_PIN_10, LL_GPIO_MODE_ANALOG);
+    LL_GPIO_SetPinMode(GPIOB, LL_GPIO_PIN_11, LL_GPIO_MODE_ANALOG);
+    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_9, LL_GPIO_MODE_ANALOG);
+    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_10, LL_GPIO_MODE_ANALOG);
     ST7565_FillScreen(0x00);
 
     ST7565_WriteByte(0xAE);                     /* LCD display off */

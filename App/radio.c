@@ -31,6 +31,9 @@
 #include "dcs.h"
 #include "driver/bk4819.h"
 #include "driver/py25q16.h"
+#ifdef ENABLE_K10
+#include "app/k10_proto.h"
+#endif
 #include "driver/gpio.h"
 #include "driver/system.h"
 #include "frequencies.h"
@@ -38,6 +41,9 @@
 #include "helper/battery.h"
 #include "misc.h"
 #include "radio.h"
+#ifdef ENABLE_K10
+#include "driver/bk4819.h"
+#endif
 #include "settings.h"
 #include "ui/menu.h"
 
@@ -553,6 +559,12 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     /* K10: per-band (base, slope) squelch records at stock 0x20000 + band*24 */
     uint8_t k10_sq[12];
     PY25Q16_ReadBuffer(0x020000u + (uint32_t)Band * 24u, k10_sq, sizeof(k10_sq));
+    {   /* factory RSSI offset of the band (stock: dBm = raw/2 - offset, 0x20010 + band*24,
+         * 170..175 on this radio instead of the BK4829 textbook 160) */
+        int16_t off;
+        PY25Q16_ReadBuffer(0x020010u + (uint32_t)(Band < 6 ? Band : 5) * 24u, &off, sizeof(off));
+        gK10RssiOffset = (off >= 140 && off <= 200) ? off : 160;
+    }
 #else
     // 0x1E60 : 0x1E00
     uint32_t Base = (Band < BAND4_174MHz) ? 0x010060 : 0x010000;
@@ -1027,7 +1039,9 @@ void RADIO_SetupRegisters(bool switchToForeground)
     }
 #endif
 
-void RADIO_SetTxParameters(void)
+/* fm false (CW Keyer): no settling waits and PA_ENABLE left off, the caller
+ * re-locks the PLL and keys the PA itself. */
+static void RADIO_SetTxParametersEx(bool fm)
 {
     BK4819_FilterBandwidth_t Bandwidth = gCurrentVfo->CHANNEL_BANDWIDTH;
 
@@ -1063,17 +1077,20 @@ void RADIO_SetTxParameters(void)
 
     BK4819_PrepareTransmit();
 
-    SYSTEM_DelayMs(10);
+    SYSTEM_DelayMs(fm * 10);
 
     BK4819_PickRXFilterPathBasedOnFrequency(gCurrentVfo->pTX->Frequency);
 
-    BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, true);
+    BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, fm);
 
-    SYSTEM_DelayMs(5);
+    SYSTEM_DelayMs(fm * 5);
 
     BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
+#ifdef ENABLE_K10
+    K10_PROTO_PaHook();                 /* stock 0x02C9 TX calibration bias / gain */
+#endif
 
-    SYSTEM_DelayMs(10);
+    SYSTEM_DelayMs(fm * 10);
 
     switch (gCurrentVfo->pTX->CodeType)
     {
@@ -1091,6 +1108,16 @@ void RADIO_SetTxParameters(void)
             BK4819_SetCDCSSCodeWord(DCS_GetGolayCodeWord(gCurrentVfo->pTX->CodeType, gCurrentVfo->pTX->Code));
             break;
     }
+}
+
+void RADIO_SetTxParameters(void)
+{
+    RADIO_SetTxParametersEx(true);
+}
+
+void RADIO_PrepareTx(void)
+{
+    RADIO_SetTxParametersEx(false);
 }
 
 void RADIO_SetModulation(ModulationMode_t modulation)

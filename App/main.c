@@ -22,6 +22,7 @@
 #include "board.h"
 #ifdef ENABLE_K10
 #include "app/k10_aprs.h"
+#include "app/k10_clock.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
@@ -135,6 +136,7 @@ void Main(void)
     SETTINGS_LoadCalibration();
 #ifdef ENABLE_K10
     K10_APRS_Init();
+    K10_Clock_Init();
 #endif
 
     RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);

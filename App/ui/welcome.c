@@ -262,7 +262,9 @@ void UI_DisplayWelcome(void)
         char WelcomeString0[17];
         char WelcomeString1[17];
         char WelcomeString2[16];
+#ifndef ENABLE_K10
         char WelcomeString3[32];
+#endif
 
         // 0x0EB0
         PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE1_ADDR, WelcomeString0, 16);
@@ -314,7 +316,12 @@ void UI_DisplayWelcome(void)
         UI_PrintString(WelcomeString1, 0, 127, 2, 10);
 
 #ifdef ENABLE_FEAT_F4HWN
-        const size_t version_width = strlen(DisplayVersion) * (FONT_SMALL_WIDTH + 1u);
+#ifdef ENABLE_K10
+        static const char kCapsule[] = "K10 Edition M40";
+#else
+        const char *const kCapsule = DisplayVersion;
+#endif
+        const size_t version_width = strlen(kCapsule) * (FONT_SMALL_PITCH);
         const uint8_t version_x = version_width < LCD_WIDTH
             ? (uint8_t)((LCD_WIDTH - version_width + 1u) / 2u)
             : 0u;
@@ -324,7 +331,7 @@ void UI_DisplayWelcome(void)
             ? (uint8_t)capsule_right_candidate
             : (LCD_WIDTH - 1u);
 
-        UI_PrintStringSmallNormal(DisplayVersion, version_x, 0, 4);
+        UI_PrintStringSmallNormal(kCapsule, version_x, 0, 4);
 
         if (capsule_left > 0u)
         {
@@ -362,8 +369,12 @@ void UI_DisplayWelcome(void)
         #endif
         */
 
+#ifdef ENABLE_K10
+        UI_PrintStringSmallNormal("Base F4HWN Fusion", 0, 127, 6);
+#else
         sprintf(WelcomeString3, "%s Edition", Edition);
         UI_PrintStringSmallNormal(WelcomeString3, 0, 127, 6);
+#endif
 
 #else
         UI_PrintStringSmallNormal(Version, 0, 127, 6);

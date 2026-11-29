@@ -193,6 +193,14 @@ bool K10_GPS_Pos(int32_t *lat_ude, int32_t *lon_ude)
     char la[9], lo[10];
     if (!K10_GPS_AprsPos(la, lo))
         return false;
+    return K10_GPS_ParseAprs(la, lo, lat_ude, lon_ude);
+}
+
+/* "ddmm.mmN" / "dddmm.mmE" -> microdegrees */
+bool K10_GPS_ParseAprs(const char *la, const char *lo, int32_t *lat_ude, int32_t *lon_ude)
+{
+    if (la[4] != '.' || lo[5] != '.' || (la[7] != 'N' && la[7] != 'S') || (lo[8] != 'E' && lo[8] != 'W'))
+        return false;
     #define D(c) ((c) - '0')
     int32_t a = (D(la[0]) * 10 + D(la[1])) * 1000000 + ((D(la[2]) * 1000 + D(la[3]) * 100 + D(la[5]) * 10 + D(la[6])) * 10000) / 60;
     int32_t b = (D(lo[0]) * 100 + D(lo[1]) * 10 + D(lo[2])) * 1000000 + ((D(lo[3]) * 1000 + D(lo[4]) * 100 + D(lo[6]) * 10 + D(lo[7])) * 10000) / 60;
@@ -213,11 +221,36 @@ bool K10_GPS_Utc(uint8_t hms[3])
     return true;
 }
 
+/* Unix seconds from the last RMC (fix, date and time) */
+bool K10_GPS_Epoch(uint32_t *t)
+{
+    uint8_t hms[3];
+    if (!K10_GPS_Utc(hms) || gGps.date[2] != '/' || gGps.date[5] != '/')
+        return false;
+    uint32_t d = (uint32_t)((gGps.date[0] - '0') * 10 + gGps.date[1] - '0');
+    uint32_t m = (uint32_t)((gGps.date[3] - '0') * 10 + gGps.date[4] - '0');
+    int32_t  y = 2000 + (gGps.date[6] - '0') * 10 + gGps.date[7] - '0';
+    if (m < 1 || m > 12 || d < 1 || d > 31 || y < 2024)
+        return false;
+    y -= m <= 2;
+    const uint32_t yoe = (uint32_t)(y - 2000);            /* era 5 starts in 2000 */
+    const uint32_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    const uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const uint32_t days = 5u * 146097u + doe - 719468u;
+    *t = days * 86400u + hms[0] * 3600u + hms[1] * 60u + hms[2];
+    return true;
+}
+
 void K10_GPS_Service10ms(void)
 {
     apply(gSetting_k10_gps);      /* follows the menu / side-key setting */
     if (gApplied)
         drain();
+    {   /* status-bar "G" icon: redraw when the setting or the fix changes */
+        static uint8_t shown = 0xFF;
+        const uint8_t now = (uint8_t)(gSetting_k10_gps | (K10_GPS_HasFix() << 1));
+        if (now != shown) { shown = now; gUpdateStatus = true; }
+    }
 }
 
 /* Status page. With the GPS setting off the module is powered only while the

@@ -1071,8 +1071,191 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     gPttWasReleased = true;
 }
 
+#ifdef ENABLE_K10
+#include "app/k10_aprs.h"
+void ACTION_Update(void);
+/* ---- UV-K10 Pro stock key layout (user manual "Key Operation Instructions") ----
+ * On the main screen the digits are function keys (short / long press); '#'
+ * short opens frequency / channel entry, '#' long locks the keypad. While an
+ * entry is open (or a scan runs, or A/B/V/M/BAND emulate F) the digits keep
+ * their F4HWN meaning. */
+static bool gK10LongDone;
+
+static void k10_menu_at(uint8_t id)
+{
+#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+    gMenuCategory = CAT_ALL;
+    UI_MENU_BuildView();
+    gMenuLevel = MENU_LEVEL_ITEMS;
+#endif
+    gMenuCursor = UI_MENU_GetMenuIdx(id);
+    gIsInSubMenu = false;
+    gFlagRefreshSetting = true;
+    gRequestDisplayScreen = DISPLAY_MENU;
+}
+
+static void k10_digit(KEY_Code_t Key, bool longPress)
+{
+    if (Key == KEY_0 || Key == KEY_8 || Key == KEY_9)
+        longPress = false;                         /* no separate long function */
+    gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
+    switch (Key) {
+    case KEY_0:                                    /* FM radio */
+        if (!longPress) {
+#ifdef ENABLE_FMRADIO
+            ACTION_FM();
+#endif
+            return;
+        }
+        break;
+    case KEY_1:
+        if (!longPress) {                          /* squelch 0..9 */
+            gEeprom.SQUELCH_LEVEL = (gEeprom.SQUELCH_LEVEL + 1) % 10;
+            gRequestSaveSettings = 1;
+            gVfoConfigureMode = VFO_CONFIGURE;
+        } else {                                   /* frequency step */
+            uint8_t idx = FREQUENCY_GetSortedIdxFromStepIdx(gTxVfo->STEP_SETTING);
+            idx = (idx + 1 < STEP_N_ELEM) ? idx + 1 : 0;
+            gTxVfo->STEP_SETTING = FREQUENCY_GetStepIdxFromSortedIdx(idx);
+            if (IS_FREQ_CHANNEL(gTxVfo->CHANNEL_SAVE))
+                gRequestSaveChannel = 1;
+            gVfoConfigureMode = VFO_CONFIGURE;
+        }
+        gUpdateDisplay = true;
+        return;
+    case KEY_2:
+        if (!longPress) {                          /* APRS history */
+            K10_APRS_ShowHistory();
+        } else {                                   /* dual watch on/off */
+            gEeprom.DUAL_WATCH = gEeprom.DUAL_WATCH == DUAL_WATCH_OFF ? DUAL_WATCH_CHAN_A : DUAL_WATCH_OFF;
+            ACTION_Update();
+        }
+        gUpdateDisplay = true;
+        return;
+    case KEY_3:
+        if (!longPress)
+            ACTION_SwitchDemodul();                /* RX modulation */
+#ifdef ENABLE_VOX
+        else
+            ACTION_Vox();
+#endif
+        gUpdateDisplay = true;
+        return;
+    case KEY_4:
+        if (!longPress) {                          /* frequency counter */
+            processFKeyFunction(KEY_4, false);
+        } else {                                   /* talkaround (reverse) */
+            gTxVfo->FrequencyReverse = !gTxVfo->FrequencyReverse;
+            gRequestSaveChannel = 1;
+            gUpdateDisplay = true;
+        }
+        return;
+    case KEY_5:
+        if (!longPress) {                          /* CTCSS / DCS detection */
+            if (gScanStateDir != SCAN_OFF) {
+                gScanKeepResult = false;
+                CHFRSCANNER_Stop();
+            }
+            gBackup_CROSS_BAND_RX_TX = gEeprom.CROSS_BAND_RX_TX;
+            gEeprom.CROSS_BAND_RX_TX = CROSS_BAND_OFF;
+            SCANNER_Start(true);
+            gRequestDisplayScreen = DISPLAY_SCANNER;
+        } else {                                   /* save channel */
+            k10_menu_at(MENU_MEM_CH);
+        }
+        return;
+    case KEY_7:
+        if (!longPress)
+            ACTION_Power();                        /* TX power */
+        else
+            k10_menu_at(MENU_MDF);                 /* channel display mode */
+        gUpdateDisplay = true;
+        return;
+    case KEY_8:
+        if (!longPress) {                          /* spectrum */
+#ifdef ENABLE_SPECTRUM
+            APP_RunSpectrum();
+            gRequestDisplayScreen = DISPLAY_MAIN;
+#endif
+            return;
+        }
+        break;
+    case KEY_9:
+        if (!longPress) {                          /* call channel */
+            processFKeyFunction(KEY_9, true);
+            return;
+        }
+        break;
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    case KEY_6:                                    /* 6 (weather / NOAA, not built): overlay apps menu */
+        APP_MenuOpen();
+        return;
+#endif
+    default:
+        break;
+    }
+    gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+}
+
+/* true = key consumed. Digits: short press types a frequency / channel
+ * (F4HWN), F ('#') + digit runs the manual's short-press function, a long
+ * press runs the manual's long-press function. A/B, V/M, BAND emulate F+2/3/1
+ * and keep the F4HWN meaning (gK10ExtraF). */
+bool gK10ExtraF;
+
+static bool k10_main_key(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
+{
+    if (gScreenToDisplay != DISPLAY_MAIN || gDTMF_InputMode || Key > KEY_9)
+        return false;
+    if (gK10ExtraF || gScanStateDir != SCAN_OFF)
+        return false;
+
+    if (gWasFKeyPressed) {                         /* F + digit */
+        if (bKeyPressed && !bKeyHeld) {
+            gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
+            gK10LongDone = false;
+            return true;
+        }
+        if (bKeyPressed && bKeyHeld) {
+            if (!gK10LongDone) {
+                gK10LongDone = true;
+                HideFKeyIcon();
+                k10_digit(Key, true);
+            }
+            return true;
+        }
+        if (!gK10LongDone) {
+            HideFKeyIcon();
+            k10_digit(Key, false);
+        }
+        return true;
+    }
+
+    if (bKeyPressed && !bKeyHeld) {
+        gK10LongDone = false;
+        return false;                              /* F4HWN: beep, digit typed on release */
+    }
+    if (bKeyPressed && bKeyHeld) {                 /* long press */
+        if (!gK10LongDone) {
+            gK10LongDone = true;
+            if (gInputBoxIndex > 0) {
+                gInputBoxIndex = 0;
+                gRequestDisplayScreen = DISPLAY_MAIN;
+            }
+            k10_digit(Key, true);
+        }
+        return true;
+    }
+    return false;                                  /* release: F4HWN (types the digit if short) */
+}
+#endif
+
 void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_K10
+    if (k10_main_key(Key, bKeyPressed, bKeyHeld))
+        return;
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
     if (gFmRadioMode && Key != KEY_PTT && Key != KEY_EXIT) {
         if (!bKeyHeld && bKeyPressed)

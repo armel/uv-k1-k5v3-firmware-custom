@@ -23,6 +23,10 @@ if(ENABLE_K10)
     endif()
     file(WRITE "${CMAKE_BINARY_DIR}/py32f071xb_k10.ld" "${K10_LD}")
     target_link_options(Core INTERFACE "-T" "${CMAKE_BINARY_DIR}/py32f071xb_k10.ld")
+    # The K10 bootloader runs the PLL from HSE x3 = 48 MHz: the crystal is
+    # 16 MHz, not the library default 24 MHz (which made LL compute 72 MHz and
+    # every USART baud rate 1.5x too low: BLE garbled, GPS / K-port off).
+    target_compile_definitions(Core INTERFACE HSE_VALUE=16000000U)
 else()
     target_link_options(Core INTERFACE "-T" "${CMAKE_CURRENT_SOURCE_DIR}/py32f071xb.ld")
 endif()

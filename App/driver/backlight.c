@@ -252,7 +252,9 @@ bool BACKLIGHT_IsOn()
 static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness)
 {
 #ifdef ENABLE_K10
-    K10_RgbState(0x80u, brightness != 0);
+    /* On/off only: the BLMin (dimmed) level and below count as off, so the
+     * light follows BLTime like stock instead of staying lit when BLMin > 0. */
+    K10_RgbState(0x80u, brightness > value[gEeprom.BACKLIGHT_MIN]);
     return;
 #endif
     // printf("BL: %d\n", brigtness);

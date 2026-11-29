@@ -32,6 +32,14 @@
 // If I2C slave doesn't respond, timeout after this many iterations
 // 255 iterations × 1µs = 255µs, plus we add safety margin
 #define I2C_ACK_TIMEOUT_ITERATIONS 255
+#ifdef ENABLE_K10
+/* K10: the bus also carries the Si4732 (t_LOW >= 1.3 us); stock clocks it at
+ * ~5 us per phase (0x801927c), the 1 us of the K1's BK1080 is too fast. */
+uint8_t gI2cDelayUs = 5;      /* debug-tunable (serial 0x07B6) */
+#define I2C_DLY() SYSTICK_DelayUs(gI2cDelayUs)
+#else
+#define I2C_DLY() SYSTICK_DelayUs(1)
+#endif
 
 static inline void SCL_Set()
 {
@@ -66,25 +74,25 @@ static inline bool SDA_IsSet()
 void I2C_Start(void)
 {
     SDA_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SDA_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
 }
 
 void I2C_Stop(void)
 {
     SDA_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SDA_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
 }
 
 uint8_t I2C_Read(bool bFinal)
@@ -96,31 +104,31 @@ uint8_t I2C_Read(bool bFinal)
     Data = 0;
     for (i = 0; i < 8; i++) {
         SCL_Reset();
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         SCL_Set();
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         Data <<= 1;
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         if (SDA_IsSet()) {
             Data |= 1U;
         }
         SCL_Reset();
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
     }
 
     SDA_SetDir(true);
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     if (bFinal) {
         SDA_Set();
     } else {
         SDA_Reset();
     }
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
 
     return Data;
 }
@@ -131,7 +139,7 @@ int I2C_Write(uint8_t Data)
     int ret = -1;
 
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     for (i = 0; i < 8; i++) {
         if ((Data & 0x80) == 0) {
             SDA_Reset();
@@ -139,18 +147,18 @@ int I2C_Write(uint8_t Data)
             SDA_Set();
         }
         Data <<= 1;
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         SCL_Set();
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         SCL_Reset();
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
     }
 
     SDA_SetDir(false);
     SDA_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SCL_Set();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
 
     // CRITICAL FIX #1: Add timeout to ACK check
     // Original: for (i = 0; i < 255; i++)
@@ -169,11 +177,11 @@ int I2C_Write(uint8_t Data)
         // CRITICAL FIX #2: Small delay between ACK checks
         // This prevents CPU from spinning 255 times at full speed
         // Also gives slave time to respond
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
     }
 
     SCL_Reset();
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     SDA_SetDir(true);
     SDA_Set();
 
@@ -186,11 +194,11 @@ int I2C_ReadBuffer(void *pBuffer, uint8_t Size)
     uint8_t i;
 
     for (i = 0; i < Size - 1; i++) {
-        SYSTICK_DelayUs(1);
+        I2C_DLY();
         pData[i] = I2C_Read(false);
     }
 
-    SYSTICK_DelayUs(1);
+    I2C_DLY();
     pData[i] = I2C_Read(true);
 
     return Size;

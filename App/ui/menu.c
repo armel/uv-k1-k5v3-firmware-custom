@@ -36,6 +36,7 @@
 #include "../settings.h"
 #ifdef ENABLE_K10
 #include "../app/k10_aprs.h"
+#include "../app/k10_clock.h"
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -104,8 +105,10 @@ const t_menu_item MenuList[] =
     {"ChDisp",      MENU_MDF           }, // was "MDF"
     {"POnMsg",      MENU_PONMSG        },
     {"BLTime",      MENU_ABR           }, // was "ABR"
+#ifndef ENABLE_K10   /* K10 backlight is on/off only: BLTime alone controls it */
     {"BLMin",       MENU_ABR_MIN       },
     {"BLMax",       MENU_ABR_MAX       },
+#endif
     {"BLTxRx",      MENU_ABR_ON_TX_RX  },
     {"Beep",        MENU_BEEP          },
 #ifdef ENABLE_VOICE
@@ -160,6 +163,9 @@ const t_menu_item MenuList[] =
     {"AprsID",      MENU_K10_ASSID     },
     {"AprsPt",      MENU_K10_APATH     },
     {"AprsBc",      MENU_K10_ABCN      },
+    {"AprsCm",      MENU_K10_ACMNT     },
+    {"Clock",       MENU_K10_CLOCK     },
+    {"TimeZn",      MENU_K10_TZ        },
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     {"SetOff",       MENU_SET_OFF      },
@@ -631,7 +637,11 @@ static const uint8_t CatPower[]   = {
     MENU_SET_SAV,
 #endif
 };
-static const uint8_t CatDisplay[] = { MENU_MDF, MENU_PONMSG, MENU_ABR, MENU_ABR_MIN, MENU_ABR_MAX, MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV, MENU_SET_MET, MENU_SET_GUI, MENU_VOL };
+static const uint8_t CatDisplay[] = { MENU_MDF, MENU_PONMSG, MENU_ABR,
+#ifndef ENABLE_K10
+    MENU_ABR_MIN, MENU_ABR_MAX,
+#endif
+    MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV, MENU_SET_MET, MENU_SET_GUI, MENU_VOL };
 static const uint8_t CatTimers[]  = { MENU_TOT, MENU_SET_TOT, MENU_SET_EOT, MENU_SET_TMR };
 static const uint8_t CatAudio[]   = {
     MENU_MIC, MENU_MIC_BAR, MENU_BEEP,
@@ -645,7 +655,7 @@ static const uint8_t CatAudio[]   = {
 static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 #ifdef ENABLE_K10
-static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_ASSID, MENU_K10_APATH, MENU_K10_ABCN };
+static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_ASSID, MENU_K10_APATH, MENU_K10_ABCN, MENU_K10_ACMNT, MENU_K10_CLOCK, MENU_K10_TZ };
 #endif
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
 
@@ -798,7 +808,7 @@ bool    edit_is_uppercase = false;
 static void UI_MENU_DrawTopRightRoundedBadge(const char *text, const uint8_t line, const bool center_in_area, const uint8_t area_x1, const uint8_t area_x2)
 {
     const size_t length = strlen(text);
-    const size_t char_pitch = FONT_SMALL_WIDTH + 1u;
+    const size_t char_pitch = FONT_SMALL_PITCH;
     const size_t text_width = length * char_pitch;
     const size_t capsule_span = text_width + 1u; // matches UI_PrintStringSmallNormalInverse x_end computation
     uint8_t text_x;
@@ -1725,6 +1735,25 @@ void UI_DisplayMenu(void)
         case MENU_K10_ABCN:
             if (gSubMenuSelection == 0) strcpy(String, "MANUAL");
             else sprintf(String, "%dmin", (int)gSubMenuSelection);
+            break;
+        case MENU_K10_ACMNT:          /* beacon comment, first 2 x 10 chars; MENU edits */
+            if (gK10Aprs.cmnt[0]) {
+                snprintf(String, 22, "%.10s\n%.10s", gK10Aprs.cmnt, strlen(gK10Aprs.cmnt) > 10 ? gK10Aprs.cmnt + 10 : "");
+            } else {
+                strcpy(String, "(none)\nMENU=edit");
+            }
+            break;
+        case MENU_K10_CLOCK:
+            if (K10_Clock_Valid()) {
+                k10_tm_t tm;
+                K10_Clock_Split(K10_Clock_Local(), &tm);
+                sprintf(String, "%04u-%02u-%02u\n%02u:%02u:%02u", tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            } else {
+                strcpy(String, "NOT SET\nMENU=set");
+            }
+            break;
+        case MENU_K10_TZ:
+            K10_Clock_TzText(String, (uint8_t)gSubMenuSelection);
             break;
 #endif
         case MENU_SET_CTR:

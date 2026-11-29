@@ -25,6 +25,12 @@ extern const uint8_t gFontBigDigits[11][26 - 6];
 extern const uint8_t gFont3x5[96][3];
 
 #define FONT_SMALL_WIDTH       6u
+#ifdef ENABLE_K10
+#define FONT_SMALL_PITCH       6u    /* stock K10 font: 5 px glyph + 1 */
+extern const uint8_t gFontSmallK10[95][5];
+#else
+#define FONT_SMALL_PITCH       (FONT_SMALL_WIDTH + 1u)
+#endif
 #define FONT_SMALL_GLYPH_COUNT (95u - 1u)
 #define FONT_SMALL_PACKED_SIZE ((FONT_SMALL_GLYPH_COUNT * FONT_SMALL_WIDTH * 7u + 7u) / 8u)
 

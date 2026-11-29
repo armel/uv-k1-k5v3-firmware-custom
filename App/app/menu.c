@@ -29,6 +29,9 @@
 #endif
 #include "app/menu.h"
 #ifdef ENABLE_K10
+#include "app/k10_clock.h"
+#endif
+#ifdef ENABLE_K10
 #include "app/k10_aprs.h"
 #endif
 #include "app/scanner.h"
@@ -1829,6 +1832,18 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
     if (!gIsInSubMenu)
     {
         const int m = UI_MENU_GetCurrentMenuId();
+#ifdef ENABLE_K10
+        if (m == MENU_K10_CLOCK) {             /* own full-screen editor on the main screen */
+            K10_Clock_EditStart();
+            gRequestDisplayScreen = DISPLAY_MAIN;
+            return;
+        }
+        if (m == MENU_K10_ACMNT) {             /* beacon comment editor, same way */
+            K10_APRS_CmntEditStart();
+            gRequestDisplayScreen = DISPLAY_MAIN;
+            return;
+        }
+#endif
 
         #ifdef ENABLE_VOICE
             if (m != MENU_SCR)

@@ -74,6 +74,8 @@ enable_feature(ENABLE_K10
     driver/si4732.c
     driver/k10_ble.c
     app/k10_aprs.c
+    app/k10_clock.c
+    app/k10_proto.c
     app/k10_aprs_af.c
     app/k10_aprs_rx.c
 )

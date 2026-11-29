@@ -52,6 +52,9 @@
 #ifdef ENABLE_K10
 #include "app/k10_gps.h"
 #include "app/k10_aprs.h"
+#include "app/k10_clock.h"
+#include "app/k10_proto.h"
+int16_t gK10VfoRssi[2] = { -200, -200 };
 #include "driver/k10_ble.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
@@ -1816,6 +1819,17 @@ void CheckKeys(void)
         else
             Key = KEY_INVALID;
     }
+    {
+        extern bool gK10ExtraF;
+        if (Key != KEY_INVALID)
+            gK10ExtraF = KEYBOARD_K10ExtraKey();
+    }
+    /* K10 left/right: left lowers values and frequency (KEY_DOWN), but in a
+     * menu list left must go to the previous entry, i.e. KEY_UP (user M10) */
+    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu) {
+        if (Key == KEY_UP)        Key = KEY_DOWN;
+        else if (Key == KEY_DOWN) Key = KEY_UP;
+    }
 #endif
 
     if (Key != KEY_INVALID) // any key pressed
@@ -1890,10 +1904,28 @@ void APP_TimeSlice10ms(void)
     K10_GPS_Service10ms();
 
     K10_APRS_Service10ms();
-    if (gK10KeyShow10ms && --gK10KeyShow10ms == 0)
-        gUpdateDisplay = true;
-    if (gK10KeyShow10ms == 199)
-        gUpdateDisplay = true;     /* a key was just seen: show its code */
+
+    /* dual watch: remember the level of whichever channel is being listened to
+     * (stock shows "A-128 B-130" on the centre line while idle) */
+    {
+        static uint8_t div, show;
+        if (++div >= 10) {                       /* 100 ms */
+            div = 0;
+            if (gCurrentFunction != FUNCTION_TRANSMIT && !gRxIdleMode && gRxVfo) {
+                const uint16_t raw = BK4819_GetRSSI();
+                if (raw > 20) {
+                    const uint8_t v = (gRxVfo == &gEeprom.VfoInfo[1]) ? 1 : 0;
+                    const int16_t d = (int16_t)(BK4819_GetRSSI_dBm() + dBmCorrTable[gRxVfo->Band]);
+                    gK10VfoRssi[v] = (gK10VfoRssi[v] < -199) ? d : (int16_t)((gK10VfoRssi[v] * 3 + d) / 4);
+                }
+            }
+            if (++show >= 5) {                   /* redraw twice a second */
+                show = 0;
+                if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())
+                    gUpdateDisplay = true;
+            }
+        }
+    }
 
     /* K10 beacon key (stock "APRS POS"): short press sends a position beacon,
      * long press (0.8 s) opens the stored frames ("(HIS)" popup), F + beacon
@@ -1925,6 +1957,14 @@ void APP_TimeSlice10ms(void)
         } else {
             beaconHeld = 0;
         }
+    }
+
+    /* gFlagPrepareTX is otherwise only acted on at the end of ProcessKey: the
+     * beacon key, the periodic beacon, BLE 0x02DD and the TX calibration set
+     * it outside a key press, so start the TX here. */
+    if (gFlagPrepareTX) {
+        RADIO_PrepareTX();
+        gFlagPrepareTX = false;
     }
 #endif
 
@@ -2114,6 +2154,8 @@ void APP_TimeSlice500ms(void)
     gNextTimeslice_500ms = false;
 #ifdef ENABLE_K10
     K10_APRS_Tick500ms();
+    K10_Clock_Tick500ms();
+    K10_PROTO_Tick500ms();
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
@@ -2490,7 +2532,22 @@ static void TX1750_Off(void)
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_K10
+    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive()) {   /* any key ends 0x02C9 / Si4732 */
+        if (bKeyPressed) {
+            K10_PROTO_StopTx();
+            K10_PROTO_SiStop();
+        }
+        return;
+    }
     /* stock APRS popup: up/down browse, other keys close it */
+    if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {
+        gUpdateDisplay = true;
+        return;
+    }
+    if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_CmntEditKey(Key, bKeyPressed, bKeyHeld)) {
+        gUpdateDisplay = true;
+        return;
+    }
     if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_PopupKey(Key, bKeyPressed, bKeyHeld)) {
         gUpdateDisplay = true;
         return;

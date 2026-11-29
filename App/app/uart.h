@@ -35,6 +35,12 @@ enum
 };
 
 bool UART_IsCommandAvailable(uint32_t Port);
+#if defined(ENABLE_K10)
+void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n);   /* stock 0x02E1 over BLE */
+#endif
+#if defined(ENABLE_USB) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+extern uint16_t VCP_ReadIndex;   /* the command parser's VCP_RxBuf read index */
+#endif
 void UART_HandleCommand(uint32_t Port);
 void UART_ServiceCommands(void);
 #ifdef ENABLE_AIRCOPY_UART

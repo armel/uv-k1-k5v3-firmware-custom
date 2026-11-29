@@ -78,6 +78,7 @@ void     BK4819_InitAGC(bool amModulation);
 
 void     BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet);
 #ifdef ENABLE_K10
+extern int16_t gK10RssiOffset;
 void     K10_RgbState(uint8_t bit, bool on);   /* 1 RX, 2 TX, 0x80 backlight */
 void     K10_AudioPathGpio(bool on);
 void     K10_ModulePower(bool ble, bool gps);

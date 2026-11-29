@@ -147,6 +147,26 @@ void BATTERY_GetReadings(const bool bDisplayBatteryLevel)
 
     gBatteryVoltageAverage = (Voltage * 760) / gBatteryCalibration[3];
 
+#ifdef ENABLE_K10
+    /* stock K10: bars from the factory calibration thresholds (raw ADC, about
+     * 6.9 / 7.3 / 7.6 / 8.0 V here), not from a percentage curve */
+    /* overvoltage (blocks TX): about 9.0 V, i.e. 9/8 of the 8.0 V threshold.
+     * The generic gBatteryCalibration[5] (forced to the K5's 2300) does not
+     * match the K10 ADC scale and flagged a full / charging battery. */
+    const uint16_t c4 = gBatteryCalibration[4];
+    if (c4 >= 1000u && c4 <= 4000u && (uint32_t)Voltage * 8u >= (uint32_t)c4 * 9u)
+        gBatteryDisplayLevel = 7;                 /* overvoltage */
+    else if (Voltage < gBatteryCalibration[1])
+        gBatteryDisplayLevel = 1;                 /* low: blinks */
+    else {
+        gBatteryDisplayLevel = 2;                 /* empty outline */
+        for (uint8_t i = 1; i <= 4; i++)
+            if (Voltage >= gBatteryCalibration[i]) gBatteryDisplayLevel = (uint8_t)(2 + i);
+        if (gBatteryDisplayLevel > 6) gBatteryDisplayLevel = 6;
+    }
+    if (1) {}                                     /* skip the generic curve below */
+    else
+#endif
     if(gBatteryVoltageAverage > 890)
         gBatteryDisplayLevel = 7; // battery overvoltage
     else if(gBatteryVoltageAverage < 630 && (gEeprom.BATTERY_TYPE == BATTERY_TYPE_1600_MAH || gEeprom.BATTERY_TYPE == BATTERY_TYPE_2200_MAH))

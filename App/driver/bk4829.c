@@ -221,9 +221,20 @@ static uint16_t BK4819_ReadU16(void)
     SDA_SetDir(false);
     SHORT_DELAY();
     Value = 0;
+#ifdef ENABLE_K10
+    /* K10: the BK4829 drives SDA high slowly on this board; sampling after
+     * one SHORT_DELAY lost 1-bits (REG_10 0x0318 read back 0x0308 / 0x0118),
+     * which corrupted every read-modify-write and the RSSI. Pull-up + wait. */
+    LL_GPIO_SetPinPull(GPIO_PORT(PIN_SDA), GPIO_PIN_MASK(PIN_SDA), LL_GPIO_PULL_UP);
+#endif
     for (i = 0; i < 16; i++)
     {
         Value <<= 1;
+#ifdef ENABLE_K10
+        SHORT_DELAY();
+        SHORT_DELAY();
+        SHORT_DELAY();
+#endif
         Value |= SDA_ReadInput();
         SCL_Set();
         SHORT_DELAY();
@@ -437,10 +448,17 @@ int8_t BK4819_GetRxGain_dB(void)
     return lnaShortTab[agcGainReg.lnaS] + lnaTab[agcGainReg.lna] + mixerTab[agcGainReg.mixer] + pgaTab[agcGainReg.pga];
 }
 
+#ifdef ENABLE_K10
+int16_t gK10RssiOffset = 160;      /* per band, from the stock calibration (radio.c) */
+#endif
 int16_t BK4819_GetRSSI_dBm(void)
 {
     uint16_t rssi = BK4819_GetRSSI();
+#ifdef ENABLE_K10
+    return (int16_t)((rssi / 2) - gK10RssiOffset);
+#else
     return (rssi / 2) - 160;// - BK4819_GetRxGain_dB();
+#endif
 }
 
 void BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet)

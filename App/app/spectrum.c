@@ -281,7 +281,11 @@ static uint8_t DBm2S(int dbm)
 
 static int Rssi2DBm(uint16_t rssi)
 {
+#ifdef ENABLE_K10
+    return (rssi / 2) - gK10RssiOffset + dBmCorrTable[gRxVfo->Band];
+#else
     return (rssi / 2) - 160 + dBmCorrTable[gRxVfo->Band];
+#endif
 }
 
 static uint16_t GetRegMenuValue(uint8_t st)

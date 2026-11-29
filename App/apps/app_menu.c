@@ -26,7 +26,6 @@
 #include "driver/st7565.h"
 #include "driver/keyboard.h"
 #include "driver/system.h"
-#include "driver/gpio.h"
 #include "ui/helper.h"
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
 #include "k5viewer.h"
@@ -48,8 +47,6 @@ static void app_status_bar(void)
 #define APP_NAME_BOX_START 19u
 #define APP_NAME_BOX_END   102u
 #define APP_NAME_TEXT_X    21u
-
-static void app_wait_release(void);
 
 static void app_invert_name(uint8_t line)
 {
@@ -98,7 +95,7 @@ static KEY_Code_t app_get_key(void)
             {
                 APP_ModalScreenSaverExit();
                 BACKLIGHT_TurnOn();
-                app_wait_release();
+                APP_WaitKeyRelease();
                 return KEY_INVALID;
             }
 
@@ -137,20 +134,6 @@ static KEY_Code_t app_get_key(void)
         else
             held = false;
         SYSTEM_DelayMs(10);
-    }
-}
-
-static void app_wait_release(void)
-{
-    uint8_t stable = 0;
-    while (stable < 10u)
-    {
-        if (!GPIO_IsPttPressed() && KEYBOARD_Poll() == KEY_INVALID)
-            stable++;
-        else
-            stable = 0;
-        SYSTEM_DelayMs(10);
-        APP_ModalBacklightTick(true);
     }
 }
 
@@ -292,7 +275,7 @@ void APP_MenuOpen(void)
     /* Right column: the code size, or the version after KEY_STAR. Kept across
      * menu openings, back to the size at power-on. */
     static bool show_version = false;
-    app_wait_release();
+    APP_WaitKeyRelease();
 
     for (;;)
     {
@@ -381,10 +364,15 @@ void APP_MenuOpen(void)
         K5VIEWER_Update(false);
 #endif
 
-        const KEY_Code_t key = app_get_key();
+        KEY_Code_t key = app_get_key();
         if (key == KEY_EXIT)
             return;
 
+#ifdef ENABLE_K10
+        /* K10: left (KEY_DOWN) = previous entry, as in the resident menus */
+        if (key == KEY_UP)        key = KEY_DOWN;
+        else if (key == KEY_DOWN) key = KEY_UP;
+#endif
         switch (key)
         {
             case KEY_UP:
@@ -404,16 +392,20 @@ void APP_MenuOpen(void)
                 if (installed_count == 0u)
                     break;
 
-                const uint8_t slot = installed_slots[sel];
+                const uint8_t rc = APP_LaunchOverlay(installed_slots[sel]);  /* runs until the app exits */
+                /* The last app of a hand-off chain, not always the selected one:
+                 * a target that failed is named, and the app that ended the
+                 * chain picks the screen to return to. */
                 app_header_t hdr;
-                APP_SlotInfo(slot, &hdr);
-                const uint8_t rc = APP_LaunchOverlay(slot);  /* runs until the app exits */
-                if (rc != APP_OK)
+                APP_SlotInfo(gAppLastSlot, &hdr);
+                if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
                     app_show_error(&hdr, rc);               /* no longer silent */
-                app_wait_release();
+                APP_WaitKeyRelease();
                 /* Radio apps (BEAM, ...) hand back straight to the radio screen. */
-                if (rc == APP_OK && (hdr.flags & APP_FLAG_EXIT_TO_MAIN))
+                if (rc == APP_OK && ((hdr.flags & APP_FLAG_EXIT_TO_MAIN) | gAppVfoExit)) {
+                    gAppVfoExit = false;
                     return;
+                }
                 break;
             }
             default:
