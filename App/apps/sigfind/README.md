@@ -101,11 +101,22 @@ tick's sampled windows, never inside them. If the host does not take a line
 within 50 ms, the output pauses for 1 s, so a stalled host holds the loop up at
 most once a second.
 
+**Answer when asked.** A host that sends any character switches the output to
+answering: Sig Finder then sends one line each time characters arrive (several
+arriving together count once), at the next gap between the sampled windows
+(within about 25 ms), carrying the latest reading taken before the question
+arrived. The stream resumes when the host closes the port (DTR clear) or when
+key 7 is pressed twice. Prefer asking for weak signals: while a host waits for data it
+polls the radio continuously, and that raises the noise floor (about 20 dB on
+2 m, outdoors, with a phone streaming); asking up to 10 times a second made no
+measurable difference.
+
 While the output is on, a letter in the status bar tells its state:
 
 | Letter | State |
 |---|---|
 | `U` | Lines are being sent |
+| `A` | Answering: the host asks for each line |
 | `H` | No host has the port open (DTR clear): no data cable, no OTG adapter on a phone, or the host app not connected |
 | `W` | A host had the port open but is not taking lines (for example a phone app in the background, or the cable was unplugged: the radio is not told the port closed) |
 | `N` | This firmware offers no USB serial service to apps |
@@ -117,9 +128,13 @@ Sig Finder keeps the USB port until you quit, so UV Studio's screen mirroring
 resumes only after leaving the app. While the output stays off, the USB port
 and K5Viewer are left alone.
 
-A USB cable can also raise the noise floor: up to 15 dB was seen on 433 MHz
-with a computer attached. Before a weak-signal hunt, compare the level with and
-without the cable; a short cable or a clip-on ferrite may help.
+A USB cable can also raise the noise floor. Measured on 2 m, outdoors, with a
+phone (UV-K5 V3): charging through the cable added about 45 dB, so use a cable
+or adapter that passes data but not power; a host streaming lines added about
+20 dB, removed by asking instead (above); the bare cable itself added about
+13 dB, removed by clip-on ferrites near both ends. Up to 15 dB was also seen on
+433 MHz with a computer attached. Before a weak-signal hunt, compare the level
+with and without the cable.
 
 ## Keys
 
@@ -173,7 +188,7 @@ wide): EXIT in Sig Finder brings it back on its 406 MHz VFO.
 
 | Area | Content |
 |---|---|
-| Status bar | `SIG DF`; lock or F icon; beep or speaker icon (audio on); `AM` / `FM` / `USB` (listen modes); `ELT` when a beacon sweep is confirmed; serial output state `U` / `H` / `W` / `N` (output on); battery |
+| Status bar | `SIG DF`; lock or F icon; beep or speaker icon (audio on); `AM` / `FM` / `USB` (listen modes); `ELT` when a beacon sweep is confirmed; serial output state `U` / `A` / `H` / `W` / `N` (output on); battery |
 | Large number (left) | dB under the peak: `0` means you are on the peak |
 | Right, line 1 | Current level in dBm |
 | Right, line 2 | RX frequency in MHz |
