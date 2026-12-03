@@ -470,7 +470,18 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         ChannelAttributes_t *att = MR_GetChannelAttributes(i);
         
         if (att != NULL) {
-            if (att->__val == 0xFFFF) {
+            bool empty = att->__val == 0xFFFF;
+
+            // A row whose record is erased is empty, whatever its attribute says: after flashing
+            // over stock firmware this area holds stock settings bytes. Skipped during a serial
+            // upload, which reloads the settings (write to 0x0F30) before the attributes arrive.
+            if (!empty && att->band != 0x7 && i < MR_CHANNELS_MAX && !SerialConfigInProgress()) {
+                uint32_t rxFrequency;
+                PY25Q16_ReadBuffer((uint32_t)i * 16, &rxFrequency, sizeof(rxFrequency));
+                empty = rxFrequency == 0xFFFFFFFF;
+            }
+
+            if (empty) {
                 att->__val = 0;
                 att->band = 0x7;
                 MR_SetChannelAttributes(i, att);  // ⭐ IMPORTANT: Sauvegarder!
