@@ -977,7 +977,6 @@ void MENU_AcceptSetting(void)
         #ifdef ENABLE_FEAT_F4HWN_NARROWER
             case MENU_SET_NFM:
                 gSetting_set_nfm = gSubMenuSelection;
-                RADIO_SetTxParameters();
                 RADIO_SetupRegisters(true);
                 break;
         #endif
