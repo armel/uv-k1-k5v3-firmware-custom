@@ -315,6 +315,7 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
 {
     VFO_Info_t *pVfo = &gEeprom.VfoInfo[VFO];
 
+#ifndef ENABLE_K10
     if (!gSetting_350EN) {
         if (gEeprom.FreqChannel[VFO] == FREQ_CHANNEL_FIRST + BAND5_350MHz)
             gEeprom.FreqChannel[VFO] = FREQ_CHANNEL_FIRST + BAND6_400MHz;
@@ -322,6 +323,7 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
         if (gEeprom.ScreenChannel[VFO] == FREQ_CHANNEL_FIRST + BAND5_350MHz)
             gEeprom.ScreenChannel[VFO] = FREQ_CHANNEL_FIRST + BAND6_400MHz;
     }
+#endif
 
     uint16_t channel = gEeprom.ScreenChannel[VFO];
 
@@ -523,12 +525,14 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
         pVfo->pTX = &pVfo->freq_config_RX;
     }
 
+#ifndef ENABLE_K10
     if (!gSetting_350EN)
     {
         FREQ_Config_t *pConfig = pVfo->pRX;
         if (pConfig->Frequency >= 35000000 && pConfig->Frequency < 40000000)
             pConfig->Frequency = 43300000;
     }
+#endif
 
     pVfo->Compander = att->compander;
 
@@ -559,10 +563,9 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     /* K10: per-band (base, slope) squelch records at stock 0x20000 + band*24 */
     uint8_t k10_sq[12];
     PY25Q16_ReadBuffer(0x020000u + (uint32_t)Band * 24u, k10_sq, sizeof(k10_sq));
-    {   /* factory RSSI offset of the band (stock: dBm = raw/2 - offset, 0x20010 + band*24,
-         * 170..175 on this radio instead of the BK4829 textbook 160) */
+    {   /* factory RSSI offset of all 7 bands (stock: dBm = raw/2 - offset, 0x20010 + band*24) */
         int16_t off;
-        PY25Q16_ReadBuffer(0x020010u + (uint32_t)(Band < 6 ? Band : 5) * 24u, &off, sizeof(off));
+        PY25Q16_ReadBuffer(0x020010u + (uint32_t)(Band < 7 ? Band : 6) * 24u, &off, sizeof(off));
         gK10RssiOffset = (off >= 140 && off <= 200) ? off : 160;
     }
 #else
@@ -660,9 +663,22 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     //      32 32 32 64 64 64 94 8c 8c ff ff ff ff ff ff ff 470 MHz
 
     uint8_t Txp[3];
-    uint8_t Op = 0; // Low eeprom calibration data 
+    uint8_t Op = 0; // Low eeprom calibration data
     uint8_t currentPower = pInfo->OUTPUT_POWER;
 
+#ifdef ENABLE_K10
+    /* UV-K10 Pro: native 7-band x 3-level (LOW/MIDDLE/HIGH) stock calibration at 0x0200A8 */
+    if (currentPower == OUTPUT_POWER_USER)
+        Op = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
+    else if (currentPower == OUTPUT_POWER_HIGH)
+        Op = 2;
+    else if (currentPower == OUTPUT_POWER_MID)
+        Op = 1;
+    else
+        Op = 0;
+
+    PY25Q16_ReadBuffer(0x0200A8u + ((uint32_t)Band * 16u) + ((uint32_t)Op * 3u), Txp, 3);
+#else
     if (currentPower == OUTPUT_POWER_USER)
         currentPower = gSetting_set_pwr;
     else
@@ -676,55 +692,6 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     PY25Q16_ReadBuffer(0x100D0 + (Band * 16) + (Op * 3), Txp, 3);
 
 #ifdef ENABLE_FEAT_F4HWN
-    // make low and mid even lower
-    // and use calibration values 
-    // be aware with toxic fucking closed firmwares
-
-    /*
-    uint8_t shift[] = {0, 0, 0, 0, 0};
-
-    if(Band == 5) // UHF
-    {
-        shift[0] = 0;
-        shift[1] = 0;
-        shift[2] = 0;
-        shift[3] = 0;
-        shift[4] = 0;
-    }
-    */
-
-    /*
-    for(uint8_t p = 0; p < 3; p++)
-    {
-        switch (currentPower)
-        {
-            case 0:
-                Txp[p] = (Txp[p] * 4) / 25; //+ shift[pInfo->OUTPUT_POWER]; 
-                break;
-            case 1:
-                Txp[p] = (Txp[p] * 4) / 19; // + shift[pInfo->OUTPUT_POWER];
-                break;
-            case 2:
-                Txp[p] = (Txp[p] * 4) / 13; // + shift[pInfo->OUTPUT_POWER];
-                break;
-            case 3:
-                Txp[p] = (Txp[p] * 4) / 10; // + shift[pInfo->OUTPUT_POWER];
-                break;
-            case 4:
-                Txp[p] = (Txp[p] * 4) / 7; // + shift[pInfo->OUTPUT_POWER];
-                break;
-            case 5:
-                Txp[p] = (Txp[p] * 3) / 4;
-                break;
-            case 6:
-                Txp[p] = Txp[p] + 30;
-                break;              
-        }
-    }
-    */
-
-    //static const uint8_t dividers[6] = { 25, 19, 13, 10, 7, 4}; // For UV-K5 V1
-
     static const uint8_t dividers_band2[6] = { 20, 15, 10, 8, 6, 4 };
     static const uint8_t dividers_band5[6] = { 25, 19, 13, 9, 6, 4 }; // Need to improve measure...
 
@@ -762,6 +729,7 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
         }
     #endif
 #endif
+#endif /* ENABLE_K10 */
 
     pInfo->TXP_CalculatedSetting = FREQUENCY_CalculateOutputPower(
         Txp[0],

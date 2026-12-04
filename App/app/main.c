@@ -194,6 +194,12 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 #endif
             gTxVfo->Band += 1;
 
+#ifdef ENABLE_K10
+            if (gTxVfo->Band >= BAND_N_ELEM) {
+                // go around if overflowed
+                gTxVfo->Band = BAND1_50MHz;
+            }
+#else
             if (gTxVfo->Band == BAND5_350MHz && !gSetting_350EN) {
                 // skip if not enabled
                 gTxVfo->Band += 1;
@@ -201,6 +207,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
                 // go arround if overflowed
                 gTxVfo->Band = BAND1_50MHz;
             }
+#endif
 
             gEeprom.ScreenChannel[Vfo] = FREQ_CHANNEL_FIRST + gTxVfo->Band;
             gEeprom.FreqChannel[Vfo]   = FREQ_CHANNEL_FIRST + gTxVfo->Band;

@@ -36,11 +36,15 @@
 #include "py32f071_ll_tim.h"
 
 /* ------------------------------------------------------------------ config */
-#define CFG_ADDR     0x0E0000u
-#define CFG_MAGIC    0x4B41u          /* "AK" */
-#define CFG_VERSION  2u             /* 2: comment 27 -> 43 chars */
-#define STOCK_CMNT   0x01E0C8u      /* stock comment field, 49 B, physical */
-#define STOCK_CMNT_N 49u
+#define CFG_ADDR        0x0E0000u
+#define CFG_MAGIC       0x4B41u     /* "AK" */
+#define CFG_VERSION     2u          /* 2: comment 27 -> 43 chars */
+#define STOCK_APRS_ADDR 0x01E000u   /* stock APRS settings block, 256 B, physical */
+#define STOCK_APRS_LEN  0x100u
+#define STOCK_PATH_OFF  0x38u
+#define STOCK_PATH_N    48u
+#define STOCK_CMNT_OFF  0xC8u
+#define STOCK_CMNT_N    49u
 /* Received frames live where stock 8.02.16 keeps them, in its format, so both
  * firmwares share one history: 0x22000 + (seq % 64) * 256 (dumped 2026-11-25). */
 #define LOG_BASE     0x022000u
@@ -99,38 +103,54 @@ static void cfg_defaults(void)
     gK10Aprs.sym_code  = '[';
 }
 
-/* Stock APRS settings (external flash 0x1E000, physical): call at 0x28,
- * path text at 0x38, comment at 0xC8, fixed position as signed micro-degrees
- * at 0x18 / 0x1C. Used once as our defaults, like stock's default position. */
+/* Stock APRS settings (external flash 0x01E000, physical, 256 B):
+ *   +0x0C..0x0D  u16 LE  beacon interval in seconds (0 = manual)
+ *   +0x0E/+0x0F  u8      SSID (0..15)
+ *   +0x18/+0x1C  i32 LE  fixed latitude / longitude in micro-degrees
+ *   +0x20/+0x21  char    hemisphere 'N'/'S', 'E'/'W'
+ *   +0x28/+0x30  char[8] callsign (NUL-terminated, max 6 chars)
+ *   +0x38..0x67  char[48] path text ("", "WIDE1-1", "WIDE1-1,WIDE2-1")
+ *   +0xC8..0xF8  char[49] comment (0-padded)
+ * Unified bidirectionally with gK10Aprs so stock firmware, stock phone App,
+ * and ported firmware share one APRS configuration. */
 static void cfg_from_stock(void)
 {
-    uint8_t s[0xE8];
-    PY25Q16_ReadBufferPhysical(0x01E000u, s, sizeof(s));
-    if (s[0x28] < 'A' || s[0x28] > 'Z')
-        return;
-    const bool set_pos = gK10Aprs.lat[0] == 0;
-    if (strcmp(gK10Aprs.call, "N0CALL") != 0)
-        goto position;                  /* call / path / comment already set by the user */
-    memcpy(gK10Aprs.call, s + 0x28, K10_APRS_CALL_LEN);
-    gK10Aprs.call[K10_APRS_CALL_LEN] = 0;
-    for (uint8_t i = 0; i < K10_APRS_CALL_LEN; i++)
-        if (gK10Aprs.call[i] < '0' || gK10Aprs.call[i] > 'Z') { gK10Aprs.call[i] = 0; break; }
-    const char *path = (const char *)s + 0x38;
-    gK10Aprs.path = strstr(path, "WIDE2") ? 2 : strstr(path, "WIDE1") ? 1 : 0;
-    uint8_t k = 0;
-    while (k < K10_APRS_CMNT_LEN && s[0xC8 + k] >= ' ' && s[0xC8 + k] <= '~') {
-        gK10Aprs.cmnt[k] = (char)s[0xC8 + k];
-        k++;
+    uint8_t s[STOCK_APRS_LEN];
+    PY25Q16_ReadBufferPhysical(STOCK_APRS_ADDR, s, sizeof(s));
+    if (s[0x28] >= 'A' && s[0x28] <= 'Z') {
+        memcpy(gK10Aprs.call, s + 0x28, K10_APRS_CALL_LEN);
+        gK10Aprs.call[K10_APRS_CALL_LEN] = 0;
+        for (uint8_t i = 0; i < K10_APRS_CALL_LEN; i++)
+            if (gK10Aprs.call[i] < '0' || gK10Aprs.call[i] > 'Z') { gK10Aprs.call[i] = 0; break; }
+        if (s[0x0E] <= 15u)
+            gK10Aprs.ssid = s[0x0E];
+        uint16_t sec;
+        memcpy(&sec, s + 0x0C, 2);
+        if (sec != 0xFFFFu) {
+            uint16_t mins = (uint16_t)(sec / 60u);
+            gK10Aprs.interval = (mins <= 60u) ? (uint8_t)mins : 60u;
+        }
+        if (s[STOCK_PATH_OFF] != 0xFFu) {
+            char pbuf[STOCK_PATH_N + 1];
+            memcpy(pbuf, s + STOCK_PATH_OFF, STOCK_PATH_N);
+            pbuf[STOCK_PATH_N] = 0;
+            gK10Aprs.path = strstr(pbuf, "WIDE2") ? 2 : strstr(pbuf, "WIDE1") ? 1 : 0;
+        }
     }
-    gK10Aprs.cmnt[k] = 0;
-position:
-    if (!set_pos)
-        return;
+    if (s[STOCK_CMNT_OFF] != 0xFFu) {
+        uint8_t k = 0;
+        while (k < K10_APRS_CMNT_LEN && s[STOCK_CMNT_OFF + k] >= ' ' && s[STOCK_CMNT_OFF + k] <= '~') {
+            gK10Aprs.cmnt[k] = (char)s[STOCK_CMNT_OFF + k];
+            k++;
+        }
+        gK10Aprs.cmnt[k] = 0;
+    }
     int32_t la, lo;
     memcpy(&la, s + 0x18, 4);
     memcpy(&lo, s + 0x1C, 4);
     if (la > -90000000 && la < 90000000 && lo > -180000000 && lo < 180000000 && (la || lo)) {
-        const char ns = la < 0 ? 'S' : 'N', ew = lo < 0 ? 'W' : 'E';
+        char ns = (s[0x20] == 'N' || s[0x20] == 'S') ? (char)s[0x20] : (la < 0 ? 'S' : 'N');
+        char ew = (s[0x21] == 'E' || s[0x21] == 'W') ? (char)s[0x21] : (lo < 0 ? 'W' : 'E');
         if (la < 0) la = -la;
         if (lo < 0) lo = -lo;
         /* micro-degrees -> ddmm.mm / dddmm.mm */
@@ -139,6 +159,46 @@ position:
         sprintf(gK10Aprs.lat, "%02u%02u.%02u%c", (unsigned)(la / 1000000), (unsigned)(lam / 100), (unsigned)(lam % 100), ns);
         sprintf(gK10Aprs.lon, "%03u%02u.%02u%c", (unsigned)(lo / 1000000), (unsigned)(lom / 100), (unsigned)(lom % 100), ew);
     }
+}
+
+static void cfg_to_stock(void)
+{
+    uint8_t s[STOCK_APRS_LEN];
+    PY25Q16_ReadBufferPhysical(STOCK_APRS_ADDR, s, sizeof(s));
+
+    const uint16_t sec = (uint16_t)gK10Aprs.interval * 60u;
+    memcpy(s + 0x0C, &sec, 2);
+    s[0x0E] = gK10Aprs.ssid;
+    s[0x0F] = gK10Aprs.ssid;
+
+    int32_t la, lo;
+    if (K10_GPS_ParseAprs(gK10Aprs.lat, gK10Aprs.lon, &la, &lo)) {
+        const char ns = la < 0 ? 'S' : 'N';
+        const char ew = lo < 0 ? 'W' : 'E';
+        const int32_t ala = la < 0 ? -la : la;
+        const int32_t alo = lo < 0 ? -lo : lo;
+        memcpy(s + 0x18, &ala, 4);
+        memcpy(s + 0x1C, &alo, 4);
+        s[0x20] = (uint8_t)ns;
+        s[0x21] = (uint8_t)ew;
+    }
+
+    memset(s + 0x28, 0, 8);
+    memcpy(s + 0x28, gK10Aprs.call, strlen(gK10Aprs.call));
+    memset(s + 0x30, 0, 8);
+    memcpy(s + 0x30, gK10Aprs.call, strlen(gK10Aprs.call));
+
+    memset(s + STOCK_PATH_OFF, 0, STOCK_PATH_N);
+    if (gK10Aprs.path == 1)
+        memcpy(s + STOCK_PATH_OFF, "WIDE1-1", 7);
+    else if (gK10Aprs.path >= 2)
+        memcpy(s + STOCK_PATH_OFF, "WIDE1-1,WIDE2-1", 15);
+
+    memset(s + STOCK_CMNT_OFF, 0, STOCK_CMNT_N);
+    memcpy(s + STOCK_CMNT_OFF, gK10Aprs.cmnt, strlen(gK10Aprs.cmnt));
+
+    /* Driver skips erase/program automatically when bytes are unchanged */
+    PY25Q16_WriteBufferPhys(STOCK_APRS_ADDR, s, sizeof(s));
 }
 
 static void cfg_sanitize(void)
@@ -162,13 +222,7 @@ void K10_APRS_SaveConfig(void)
     b.version = CFG_VERSION;
     b.cfg = gK10Aprs;
     PY25Q16_WriteBuffer(CFG_ADDR, &b, sizeof(b), false);
-    {   /* mirror the comment into stock's field, 0-padded like stock writes it
-         * (the driver skips the write when the bytes are already there) */
-        char c[STOCK_CMNT_N];
-        memset(c, 0, sizeof(c));
-        memcpy(c, gK10Aprs.cmnt, strlen(gK10Aprs.cmnt));
-        PY25Q16_WriteBufferPhys(STOCK_CMNT, c, sizeof(c));
-    }
+    cfg_to_stock();
     gSaved = gK10Aprs;
 }
 
@@ -204,17 +258,8 @@ void K10_APRS_Init(void)
     } else {
         cfg_defaults();
     }
-    {   /* the comment lives in stock's field (shared with the stock firmware) */
-        char c[STOCK_CMNT_N];
-        PY25Q16_ReadBufferPhysical(STOCK_CMNT, c, sizeof(c));
-        if ((uint8_t)c[0] != 0xFFu) {
-            uint8_t k = 0;
-            while (k < K10_APRS_CMNT_LEN && c[k] >= ' ' && c[k] <= '~') { gK10Aprs.cmnt[k] = c[k]; k++; }
-            gK10Aprs.cmnt[k] = 0;
-        }
-    }
-    if (strcmp(gK10Aprs.call, "N0CALL") == 0 || gK10Aprs.lat[0] == 0)
-        cfg_from_stock();               /* stock's call / path / comment / default position */
+    /* Always pull shared fields from stock 0x01E000 so stock and ported stay unified */
+    cfg_from_stock();
     cfg_sanitize();
     gSaved = gK10Aprs;
     log_init();
@@ -619,14 +664,10 @@ void K10_APRS_SetPhonePos(uint32_t lat, char ns, uint32_t lon, char ew)
 void K10_APRS_FlashWritten(uint32_t addr, uint16_t n)
 {
     const uint32_t end = addr + n;
-    if (addr < 0x01F000u && end > 0x01E000u) {
-        const k10_aprs_cfg_t keep = gK10Aprs;
-        strcpy(gK10Aprs.call, "N0CALL");
-        gK10Aprs.lat[0] = 0;
+    if (addr < STOCK_APRS_ADDR + 0x1000u && end > STOCK_APRS_ADDR) {
         cfg_from_stock();
-        if (strcmp(gK10Aprs.call, "N0CALL") == 0) memcpy(gK10Aprs.call, keep.call, sizeof(keep.call));
-        if (gK10Aprs.lat[0] == 0) { memcpy(gK10Aprs.lat, keep.lat, 9); memcpy(gK10Aprs.lon, keep.lon, 10); }
         cfg_sanitize();
+        gSaved = gK10Aprs;
     }
     if (addr < LOG_BASE + LOG_SLOTS * LOG_SLOT && end > LOG_BASE)
         log_init();

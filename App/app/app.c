@@ -949,10 +949,12 @@ static VFO_Info_t *FullWatchLoadPriority(uint8_t priority, uint16_t channel, con
     vfo->SCANLIST_PARTICIPATION = attributes->scanlist;
     vfo->Compander = attributes->compander;
 
+#ifndef ENABLE_K10
     if (!gSetting_350EN &&
         vfo->pRX->Frequency >= 35000000 &&
         vfo->pRX->Frequency < 40000000)
         vfo->pRX->Frequency = 43300000;
+#endif
 
     SETTINGS_FetchChannelName(vfo->Name, channel);
     RADIO_ConfigureSquelchAndOutputPower(vfo);
@@ -1443,13 +1445,19 @@ void APP_Update(void)
             {
                 if (gBlinkCounter == 0)
                 {
-                    //BACKLIGHT_TurnOn();
+#ifdef ENABLE_K10
+                    K10_RgbState(0x80u, true);
+#else
                     BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
                 }
                 else if(gBlinkCounter == 15000)
                 {
-                    //BACKLIGHT_TurnOff();
+#ifdef ENABLE_K10
+                    K10_RgbState(0x80u, false);
+#else
                     BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MIN);
+#endif
                 }
             }
         }
@@ -1481,8 +1489,11 @@ void APP_Update(void)
 #ifdef ENABLE_FEAT_F4HWN
         if(gBacklightCountdown_500ms > 0 || gEeprom.BACKLIGHT_TIME == 61)
         {
-            //BACKLIGHT_TurnOn();
+#ifdef ENABLE_K10
+            K10_RgbState(0x80u, true);
+#else
             BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
         }
 
         gTxTimeoutReachedAlert = false;
@@ -1927,18 +1938,20 @@ void APP_TimeSlice10ms(void)
         }
     }
 
-    /* K10 beacon key (stock "APRS POS"): short press sends a position beacon,
-     * long press (0.8 s) opens the stored frames ("(HIS)" popup), F + beacon
-     * opens the GNSS status page. */
+    /* K10 Side Key 3 (stock "APRS POS"): short/long press customizable via
+     * F3Shrt / F3Long (default: short = APRS beacon, long = APRS history);
+     * F + Side3 opens the GNSS status page. */
     {
         static uint8_t beaconHeld;
         const bool beacon = KEYBOARD_K10BeaconDown();
         if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
+            bool runSide3 = false;
+            bool side3Long = false;
             if (beacon) {
                 if (beaconHeld < 255) beaconHeld++;
                 if (beaconHeld == 80) {
-                    K10_APRS_ShowHistory();
-                    gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
+                    runSide3 = true;
+                    side3Long = true;
                 }
             } else if (beaconHeld) {
                 if (beaconHeld < 80) {
@@ -1949,10 +1962,45 @@ void APP_TimeSlice10ms(void)
                         gUpdateDisplay = true;
                         GUI_DisplayScreen();
                     } else {
-                        K10_APRS_Trigger();
+                        runSide3 = true;
+                        side3Long = false;
                     }
                 }
                 beaconHeld = 0;
+            }
+            if (runSide3) {
+                if (gEeprom.KEY_LOCK && (gSetting_set_lck & SET_LCK_ACTIONS)) {
+                    gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+                    gKeypadLocked = 4;
+                    gUpdateDisplay = true;
+                } else {
+                    BACKLIGHT_TurnOn();
+                    ACTION_K10Side3(side3Long);
+                }
+                if (gBeepToPlay != BEEP_NONE) {
+                    AUDIO_PlayBeep(gBeepToPlay);
+                    gBeepToPlay = BEEP_NONE;
+                }
+                if (gRequestSaveSettings) {
+                    SETTINGS_SaveSettings();
+                    gRequestSaveSettings = false;
+                    gUpdateStatus = true;
+                }
+                if (gRequestSaveChannel > 0) {
+                    SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, gRequestSaveChannel);
+                    gRequestSaveChannel = 0;
+                    gFlagReconfigureVfos = true;
+                }
+                if (gFlagReconfigureVfos) {
+                    RADIO_SelectVfos();
+                    RADIO_SetupRegisters(true);
+                    gFlagReconfigureVfos = false;
+                }
+                if (gRequestDisplayScreen != DISPLAY_INVALID) {
+                    GUI_SelectNextDisplay(gRequestDisplayScreen);
+                    gRequestDisplayScreen = DISPLAY_INVALID;
+                }
+                gUpdateDisplay = true;
             }
         } else {
             beaconHeld = 0;
@@ -2295,22 +2343,30 @@ void APP_TimeSlice500ms(void)
 #ifdef ENABLE_FEAT_F4HWN_LOGO_SAV
             ScreenSaverExit();
 #endif
-            // TODO:
-            // PWM_PLUS0_CH0_COMP = 0;
+#ifdef ENABLE_K10
+            BACKLIGHT_TurnOff();
+#else
             BACKLIGHT_SetBrightness(0);
+#endif
             ST7565_ShutDown();
         }
         else if(gSleepModeCountdown_500ms != 0 && gSleepModeCountdown_500ms < 21 && gSetting_set_off != 0)
         {
             if(gSleepModeCountdown_500ms % 4 == 0)
             {
-                // PWM_PLUS0_CH0_COMP = value[gEeprom.BACKLIGHT_MAX] * 4; // Max brightness
+#ifdef ENABLE_K10
+                K10_RgbState(0x80u, true);
+#else
                 BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
             }
             else
             {
-                // PWM_PLUS0_CH0_COMP = 0;
+#ifdef ENABLE_K10
+                K10_RgbState(0x80u, false);
+#else
                 BACKLIGHT_SetBrightness(0);
+#endif
             }
         }
     }

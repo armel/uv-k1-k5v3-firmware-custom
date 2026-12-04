@@ -310,28 +310,52 @@ static bool K10_PowerSwitchOn(void)
 
 void BOARD_K10_PowerOff(void)
 {
-    LL_TIM_DisableCounter(TIM7);                /* stop backlight PWM DMA */
+    /* No interrupts from here on (delays poll SysTick->VAL, WFE wakes on the
+     * EXTI event regardless). Otherwise the SysTick fallback below could enter
+     * this function again after the SPI clocks are off and spin there forever. */
+    __disable_irq();
+
     GPIO_ResetOutputPin(GPIO_PIN_BACKLIGHT);
     GPIO_ResetOutputPin(GPIO_PIN_AUDIO_PATH);   /* amplifier */
     LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);                 /* RGB off */
     LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6 | LL_GPIO_PIN_5);
     K10_AllGpioOff();                           /* RX/PA/LNA/BLE/GPS off */
     BK4819_Sleep();
-    /* UART lines to the now unpowered BLE (PB10/PB11) and GPS (PA9/PA10)
-     * modules: analog, so the idle-high TX pins do not back-feed them through
-     * the night (stock returns PB10 to an input when BLE is off) */
-    LL_GPIO_SetPinMode(GPIOB, LL_GPIO_PIN_10, LL_GPIO_MODE_ANALOG);
-    LL_GPIO_SetPinMode(GPIOB, LL_GPIO_PIN_11, LL_GPIO_MODE_ANALOG);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_9, LL_GPIO_MODE_ANALOG);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_10, LL_GPIO_MODE_ANALOG);
     ST7565_FillScreen(0x00);
+#ifdef ENABLE_FEAT_F4HWN_SLEEP
+    ST7565_ShutDown();
+#endif
 
-    ST7565_WriteByte(0xAE);                     /* LCD display off */
+    /* Stock 0x80189e0 sends nothing to the LCD or the SPI flash here: it holds
+     * the peripherals and GPIOA/C/F in reset and turns port B into inputs, so
+     * the MCU drives no line. Any pin left high (chip selects, SPI/I2C clocks,
+     * keypad columns) or pulled up can feed the switched-off chips through
+     * their input protection all the time the radio is "off". */
+    LL_AHB1_GRP1_ForceReset(LL_AHB1_GRP1_PERIPH_DMA1);
+    /* whole APB (also what an overlay app may have left running, e.g. DAC)
+     * except the clock: RTC, PWR, SYSCFG and the debug block */
+    LL_APB1_GRP1_ForceReset(~(RCC_APBENR1_RTCAPBEN | RCC_APBENR1_PWREN));
+    LL_APB1_GRP2_ForceReset(~(RCC_APBENR2_SYSCFGEN | RCC_APBENR2_DBGEN));
 
-    /* Sleep in STOP mode until PB7 rises, as stock 0x80189e0 does (low-power
-     * regulator, SLEEPDEEP, WFE on EXTI line 7 event). After each wake-up the
-     * switch must read "on" 7 times 10 ms apart, then restart through the
-     * bootloader (where PTT selects flash mode). */
+    /* Every pin analog without pull, except: the lamp and amplifier enables
+     * stay driven low, PB7 stays the switch input. PC14/PC15 (RTC crystal)
+     * are not touched. MODER: 0 input, 1 output, 3 analog. */
+    #define K10_OUT(n) (2u << ((n) * 2u))       /* 3 -> 1 */
+    GPIOA->PUPDR = 0;
+    GPIOA->MODER = 0xFFFFFFFFu & ~(K10_OUT(6) | K10_OUT(13) | K10_OUT(15));
+    GPIOB->PUPDR = 2u << (7 * 2);               /* PB7 pull-down */
+    GPIOB->MODER = 0xFFFFFFFFu & ~(K10_OUT(5) | K10_OUT(6) | (3u << (7 * 2)));
+    LL_GPIO_SetPinPull(GPIOC, LL_GPIO_PIN_13, LL_GPIO_PULL_NO);
+    LL_GPIO_SetPinMode(GPIOC, LL_GPIO_PIN_13, LL_GPIO_MODE_ANALOG);
+    GPIOF->PUPDR = 0;
+    GPIOF->MODER = 0xFFFFFFFFu;
+    #undef K10_OUT
+
+    /* STOP mode until PB7 rises, as stock (low-power regulator, SLEEPDEEP, WFE
+     * on EXTI line 7 event). After each wake-up the switch must read "on" 7
+     * times 10 ms apart, then restart through the bootloader (where PTT selects
+     * flash mode). */
+    LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_PWR);
     LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_SYSCFG);
     LL_EXTI_SetEXTISource(LL_EXTI_CONFIG_PORTB, LL_EXTI_CONFIG_LINE7);
     LL_EXTI_EnableRisingTrig(LL_EXTI_LINE_7);
@@ -340,19 +364,19 @@ void BOARD_K10_PowerOff(void)
 
     for (;;) {
         uint8_t on = 0;
-        for (uint8_t i = 0; i < 7; i++) {
+        while (on < 7 && K10_PowerSwitchOn()) {
+            on++;
             SYSTEM_DelayMs(10);
-            if (K10_PowerSwitchOn()) on++;
         }
         if (on == 7)
             NVIC_SystemReset();
 
         LL_EXTI_ClearFlag(LL_EXTI_LINE_7);
         if (K10_PowerSwitchOn())
-            continue;                           /* rose before the event was armed */
+            continue;                                /* rose before the event was armed */
 
-        SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;   /* no tick wake-ups */
-        PWR->CR1 |= PWR_CR1_LPR;                     /* low-power regulator in STOP */
+        SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
+        PWR->CR1 |= PWR_CR1_LPR | PWR_CR1_VOS;       /* low-power regulator + VOS in STOP */
         SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
         __SEV();
         __WFE();                                     /* clears the event just set */

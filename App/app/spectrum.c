@@ -37,6 +37,9 @@
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
 #include "driver/py25q16.h"
 #endif
+#ifdef ENABLE_K10
+#include "app/k10_aprs_af.h"
+#endif
 
 struct FrequencyBandInfo
 {
@@ -963,7 +966,11 @@ static void ResetSpectrumToDefaults()
 
 static uint16_t dbm2rssi(int dBm)
 {
+#ifdef ENABLE_K10
+    return (dBm + gK10RssiOffset - dBmCorrTable[gRxVfo->Band]) * 2;
+#else
     return (dBm + 160 - dBmCorrTable[gRxVfo->Band]) * 2;
+#endif
 }
 
 static void ClampRssiTriggerLevel()
@@ -1155,6 +1162,12 @@ static void ToggleListeningBW()
 static void ToggleBacklight()
 {
     settings.backlightState = !settings.backlightState;
+#ifdef ENABLE_K10
+    if (settings.backlightState)
+        BACKLIGHT_TurnOn();
+    else
+        BACKLIGHT_TurnOff();
+#else
     if (settings.backlightState)
     {
         // BACKLIGHT_TurnOn();
@@ -1165,6 +1178,7 @@ static void ToggleBacklight()
         // BACKLIGHT_TurnOff();
         BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MIN);
     }
+#endif
 }
 
 static void ToggleStepsCount()
@@ -2551,6 +2565,9 @@ static void Tick()
 
 void APP_RunSpectrum()
 {
+#ifdef ENABLE_K10
+    K10_AF_Stop();
+#endif
     settings.backlightState = gEeprom.BACKLIGHT_TIME == 0 ? false : true;
 
     // TX here coz it always? set to active VFO
@@ -2605,7 +2622,11 @@ void APP_RunSpectrum()
     // manualSetFlag = false;
     // settings.rssiTriggerLevel = RSSI_MAX_VALUE;
 
+    ResetBlacklist();
     RearmRuntimeState();
+    renderPage = 0;
+    UI_DisplayClear();
+    ST7565_BlitFullScreen();
 
     isInitialized = true;
 

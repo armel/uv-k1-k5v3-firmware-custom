@@ -279,6 +279,13 @@ void PY25Q16_Init()
 {
     CS_Release();
     SPI_Init();
+#ifdef ENABLE_K10
+    /* Release from Deep Power-Down (M42/M43 left the flash in it when switched off) */
+    CS_Assert();
+    SPI_WriteByte(0xAB);
+    CS_Release();
+    SYSTICK_DelayUs(10);
+#endif
 }
 
 static void ReadBufferRaw(uint32_t Address, void *pBuffer, uint32_t Size)

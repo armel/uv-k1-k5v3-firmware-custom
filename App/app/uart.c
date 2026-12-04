@@ -34,11 +34,14 @@
 #include "driver/crc.h"
 #include "driver/eeprom.h"
 #include "driver/gpio.h"
+#include "driver/system.h"
+#include "radio.h"
 
 #if defined(ENABLE_UART)
 #include "driver/uart.h"
 #ifdef ENABLE_K10
 #include "driver/k10_ble.h"
+#include "driver/k10_dualboot.h"
 #include "app/k10_clock.h"
 #include "app/k10_aprs.h"
 #include "app/k10_proto.h"
@@ -223,7 +226,10 @@ typedef union
     static bool    gK10Session;                          /* 0x02D7 seen */
     static bool k10_stock_id(uint16_t id)
     {
-        return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu;
+        return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
+               id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
+               id == 0x07A0u || id == 0x07A2u ||
+               (id >= 0x07C0u && id <= 0x07D5u);
     }
 #endif
 
@@ -816,7 +822,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #if defined(ENABLE_UART)
     else if (Port == UART_PORT_UART)
     {
-        DmaLength = sizeof(UART_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, DMA_CHANNEL);
+        DmaLength = (uint16_t)((sizeof(UART_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, DMA_CHANNEL)) % sizeof(UART_DMA_Buffer));
         ReadBuf = UART_DMA_Buffer;
         ReadBufSize = sizeof(UART_DMA_Buffer);
         pReadPointer = &gUART_WriteIndex;
@@ -826,7 +832,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #if defined(ENABLE_USB)
     else if (Port == UART_PORT_VCP)
     {
-        DmaLength = VCP_RxBufPointer;
+        DmaLength = (uint16_t)(VCP_RxBufPointer % sizeof(VCP_RxBuf));
         ReadBuf = VCP_RxBuf;
         ReadBufSize = sizeof(VCP_RxBuf);
         pReadPointer = &VCP_ReadIndex;
@@ -1094,13 +1100,19 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         return true;
     }
 
-    case 0x02CF:    /* RSSI: REG_67 & 0x1FF, noise REG_65 & 0x7F, glitch REG_63 */
+    case 0x02CF:    /* RSSI: REG_67 & 0x1FF, noise REG_65 & 0x7F, glitch REG_63,
+                     * plus calibrated per-VFO dBm (gK10VfoRssi[0..1], int16 LE) */
     {
+        extern int16_t gK10VfoRssi[2];
         const uint16_t rssi = BK4819_ReadRegister(BK4819_REG_67) & 0x01FF;
+        const uint16_t a = (uint16_t)gK10VfoRssi[0];
+        const uint16_t b = (uint16_t)gK10VfoRssi[1];
         r[4] = (uint8_t)rssi; r[5] = (uint8_t)(rssi >> 8);
         r[6] = BK4819_ReadRegister(BK4819_REG_65) & 0x7F;
         r[7] = (uint8_t)BK4819_ReadRegister(BK4819_REG_63);
-        k10_reply(Port, 0x02D0, r, 4);
+        r[8] = (uint8_t)a; r[9] = (uint8_t)(a >> 8);
+        r[10] = (uint8_t)b; r[11] = (uint8_t)(b >> 8);
+        k10_reply(Port, 0x02D0, r, 8);
         return true;
     }
 
@@ -1641,6 +1653,158 @@ void UART_HandleCommand(uint32_t Port)
             Reply.Header.Size = sizeof(k10_aprs_cfg_t) + 1u;
             Reply.Cfg = gK10Aprs;
             Reply.Pad = 0;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07C0: // K10 Dual-Boot: erase 4 KiB sector in 0x1A0000..0x1DFFFF
+        {
+            if (pUART_Command->Header.Size != 8u) break;
+            gSerialConfigCountDown_500ms = 12;
+            uint32_t addr = rd32(&pUART_Command->Data[0]);
+            uint32_t ts   = rd32(&pUART_Command->Data[4]);
+            uint8_t status = (ts != mb_port_timestamp(Port)) ? 9u : K10_DualBoot_EraseSector(addr);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint32_t Address;
+                uint8_t  Status;
+            } Reply = { { 0x07C1, 5 }, addr, status };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07C2: // K10 Dual-Boot: write <=128 B chunk in 0x1A0000..0x1DFFFF
+        {
+            if (pUART_Command->Header.Size < 10u) break;
+            gSerialConfigCountDown_500ms = 12;
+            uint32_t addr = rd32(&pUART_Command->Data[0]);
+            uint16_t len  = rd16(&pUART_Command->Data[4]);
+            uint32_t ts   = rd32(&pUART_Command->Data[6]);
+            uint8_t status;
+            if (ts != mb_port_timestamp(Port))
+                status = 9u;
+            else if (len != pUART_Command->Header.Size - 10u)
+                status = 1u;
+            else
+                status = K10_DualBoot_WriteChunk(addr, &pUART_Command->Data[10], len);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint32_t Address;
+                uint16_t Size;
+                uint8_t  Status;
+            } Reply = { { 0x07C3, 7 }, addr, (status == 0u) ? len : 0u, status };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07C4: // K10 Multi-Slot: validate slot 0..3 on radio (full CRC32)
+        {
+            if (pUART_Command->Header.Size < 1u) break;
+            gSerialConfigCountDown_500ms = 12;
+            uint8_t slot = pUART_Command->Data[0];
+            uint32_t sz = 0u, crc = 0u;
+            uint8_t status = K10_DualBoot_ValidateSlot(slot, &sz, &crc);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint32_t Size;
+                uint32_t Crc32;
+                uint8_t  Slot;
+                uint8_t  Status;
+            } Reply = { { 0x07C5, 10 }, sz, crc, slot, status };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07C6: // K10 Multi-Slot: validate & flash/boot slot 0..3 via RAM
+        {
+            if (pUART_Command->Header.Size < 6u) break;
+            gSerialConfigCountDown_500ms = 12;
+            uint8_t  slot = pUART_Command->Data[0];
+            uint32_t ts   = rd32(&pUART_Command->Data[2]);
+            uint8_t  status = (ts != mb_port_timestamp(Port))
+                            ? 9u : K10_DualBoot_ValidateSlot(slot, NULL, NULL);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+            } Reply = { { 0x07C7, 2 }, slot, status };
+            SendReply(Port, &Reply, sizeof(Reply));
+            if (status == 0u) {
+                for (uint8_t t = 0; t < 18u; t++) {
+                    K10_BLE_Service10ms();
+                    SYSTEM_DelayMs(10);
+                }
+                K10_DualBoot_FlashAndBootSlot(slot);
+            }
+            break;
+        }
+        case 0x07C8: // K10 Multi-Slot: read header info for slot 0..3
+        {
+            if (pUART_Command->Header.Size < 1u) break;
+            gSerialConfigCountDown_500ms = 12;
+            uint8_t slot = pUART_Command->Data[0];
+            k10_db_header_t hdr;
+            memset(&hdr, 0, sizeof(hdr));
+            uint8_t status = K10_DualBoot_GetSlotInfo(slot, &hdr);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+                uint32_t Version;
+                uint32_t Size;
+                uint32_t Crc32;
+                char     Name[16];
+            } Reply;
+            memset(&Reply, 0, sizeof(Reply));
+            Reply.Header.ID   = 0x07C9;
+            Reply.Header.Size = 30;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            Reply.Version     = (status == 0u) ? hdr.version : 0u;
+            Reply.Size        = (status == 0u) ? hdr.image_size : 0u;
+            Reply.Crc32       = (status == 0u) ? hdr.image_crc32 : 0u;
+            if (status == 0u)
+                memcpy(Reply.Name, hdr.name, sizeof(Reply.Name));
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07D0: // K10 Live RAM Tune: RX/TX Hz + CTCSS + mode/bw (single VFO)
+        {
+            if (pUART_Command->Header.Size < 16u) break;
+            const uint32_t rx_hz   = rd32(&pUART_Command->Data[0]);
+            const uint32_t tx_hz   = rd32(&pUART_Command->Data[4]);
+            const uint16_t tx_tone = rd16(&pUART_Command->Data[8]);
+            const uint16_t rx_tone = rd16(&pUART_Command->Data[10]);
+            const uint8_t  flags   = pUART_Command->Data[12];
+            const uint8_t  vfo     = pUART_Command->Data[13];
+            const uint8_t  mod     = pUART_Command->Data[14];
+            const uint8_t  bw      = pUART_Command->Data[15];
+            const uint8_t  status  = K10_PROTO_LiveTune(rx_hz, tx_hz, tx_tone, rx_tone, flags, vfo, mod, bw);
+            if (!(flags & 0x01u)) {
+                struct __attribute__((packed)) {
+                    Header_t Header;
+                    uint8_t  Status;
+                    uint8_t  Reserved;
+                } Reply = { { 0x07D1, 2 }, status, 0u };
+                SendReply(Port, &Reply, sizeof(Reply));
+            }
+            break;
+        }
+        case 0x07D2: // K10 Reload F4HWN Settings & Channels from Flash without reboot
+        {
+            PY25Q16_InvalidateCache();
+#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
+            SETTINGS_InitEEPROM(false);
+#else
+            SETTINGS_InitEEPROM();
+#endif
+            RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
+            RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);
+            RADIO_SelectVfos();
+            RADIO_SetupRegisters(true);
+            gUpdateStatus  = true;
+            gUpdateDisplay = true;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Status;
+                uint8_t  Reserved;
+            } Reply = { { 0x07D3, 2 }, 0u, 0u };
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }

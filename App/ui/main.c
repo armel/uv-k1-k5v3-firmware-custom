@@ -2166,11 +2166,23 @@ void UI_DisplayMain(void)
                 */
 
                 uint8_t currentPower = gRxVfo->OUTPUT_POWER;
-
+#ifdef ENABLE_K10
+                uint8_t pwrIdx;
+                if (currentPower == OUTPUT_POWER_USER)
+                    pwrIdx = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
+                else if (currentPower == OUTPUT_POWER_HIGH)
+                    pwrIdx = 2;
+                else if (currentPower == OUTPUT_POWER_MID)
+                    pwrIdx = 1;
+                else
+                    pwrIdx = 0;
+                Level = (pwrIdx == 0) ? 2 : ((pwrIdx == 1) ? 4 : 6);
+#else
                 if(currentPower == OUTPUT_POWER_USER)
                     Level = gSetting_set_pwr;
                 else
                     Level = currentPower - 1;
+#endif
             }
             else 
             if (mode == VFO_MODE_RX)
@@ -2287,7 +2299,31 @@ void UI_DisplayMain(void)
             uint8_t currentPower = vfoInfo->OUTPUT_POWER % 8;
             uint8_t arrowPos = 19;
             bool userPower = false;
+#ifdef ENABLE_K10
+            if (currentPower == OUTPUT_POWER_USER)
+            {
+                currentPower = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
+                userPower = true;
+            }
+            else if (currentPower == OUTPUT_POWER_HIGH)
+                currentPower = 2;
+            else if (currentPower == OUTPUT_POWER_MID)
+                currentPower = 1;
+            else
+                currentPower = 0;
 
+            if (gSetting_set_gui)
+            {
+                const char pwr_short[][2] = {"L", "M", "H"};
+                UI_PrintStringSmallNormal(pwr_short[currentPower], LCD_WIDTH + 42, 0, line + 1);
+                arrowPos = 38;
+            }
+            else
+            {
+                const char pwr_long[][5] = {"LOW", "MID", "HIGH"};
+                GUI_DisplaySmallest(pwr_long[currentPower], 24, line == 0 ? 17 : 49, false, true);
+            }
+#else
             if(currentPower == OUTPUT_POWER_USER)
             {
                 currentPower = gSetting_set_pwr;
@@ -2313,7 +2349,7 @@ void UI_DisplayMain(void)
                 const char pwr_long[][5] = {"LOW1", "LOW2", "LOW3", "LOW4", "LOW5", "MID", "HIGH"};
                 GUI_DisplaySmallest(pwr_long[currentPower], 24, line == 0 ? 17 : 49, false, true);
             }
-
+#endif
             if(userPower == true)
             {
                 memcpy(p_line0 + 256 + arrowPos, BITMAP_PowerUser, sizeof(BITMAP_PowerUser));

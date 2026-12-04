@@ -243,7 +243,11 @@ bool K10_GPS_Epoch(uint32_t *t)
 
 void K10_GPS_Service10ms(void)
 {
+#ifdef ENABLE_FEAT_F4HWN_SLEEP
+    apply(gSetting_k10_gps && !gWakeUp);      /* follows the menu / side-key setting, off in deep sleep */
+#else
     apply(gSetting_k10_gps);      /* follows the menu / side-key setting */
+#endif
     if (gApplied)
         drain();
     {   /* status-bar "G" icon: redraw when the setting or the fix changes */

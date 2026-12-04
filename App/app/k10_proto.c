@@ -62,6 +62,127 @@ void K10_PROTO_Tune(uint32_t hz, const uint8_t *sq, const int16_t *xtal)
     gUpdateDisplay = true;
 }
 
+static uint8_t k10_match_ctcss(uint16_t tenths_hz)
+{
+    uint8_t best = 0;
+    uint16_t best_diff = 0xFFFFu;
+    for (uint8_t i = 0; i < 50u; i++) {
+        uint16_t opt = CTCSS_Options[i];
+        uint16_t diff = (opt >= tenths_hz) ? (opt - tenths_hz) : (tenths_hz - opt);
+        if (diff < best_diff) {
+            best_diff = diff;
+            best = i;
+        }
+    }
+    return best;
+}
+
+uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
+                           uint16_t tx_ctcss_tenths, uint16_t rx_ctcss_tenths,
+                           uint8_t flags, uint8_t req_vfo,
+                           uint8_t modulation, uint8_t bandwidth)
+{
+    if (gCurrentFunction == FUNCTION_TRANSMIT)
+        return 1u;
+
+    const uint32_t rx_f = rx_hz / 10u;
+    if (rx_f < 1800000u || rx_f > 130000000u)
+        return 2u;
+
+    const uint8_t vfo = (req_vfo <= 1u) ? req_vfo : gEeprom.TX_VFO;
+    VFO_Info_t *v = &gEeprom.VfoInfo[vfo];
+    const FREQUENCY_Band_t new_band = FREQUENCY_GetBand(rx_f);
+    const uint16_t target_ch = (uint16_t)(new_band + FREQ_CHANNEL_FIRST);
+
+    const bool band_changed = (v->Band != (uint16_t)new_band) || (gEeprom.ScreenChannel[vfo] != target_ch);
+    bool mode_changed = false;
+
+    /* Switch VFO into frequency mode in RAM (no flash write unless requested) */
+    gEeprom.ScreenChannel[vfo] = target_ch;
+    gEeprom.FreqChannel[vfo]   = target_ch;
+    v->CHANNEL_SAVE            = target_ch;
+    v->Band                    = (uint16_t)new_band;
+
+    uint32_t tx_f;
+    if (tx_hz != 0u) {
+        tx_f = tx_hz / 10u;
+    } else if (flags & 0x04u) {
+        /* keep_offset: preserve existing offset direction & magnitude */
+        if (v->TX_OFFSET_FREQUENCY_DIRECTION == TX_OFFSET_FREQUENCY_DIRECTION_ADD)
+            tx_f = rx_f + v->TX_OFFSET_FREQUENCY;
+        else if (v->TX_OFFSET_FREQUENCY_DIRECTION == TX_OFFSET_FREQUENCY_DIRECTION_SUB && rx_f > v->TX_OFFSET_FREQUENCY)
+            tx_f = rx_f - v->TX_OFFSET_FREQUENCY;
+        else
+            tx_f = rx_f;
+    } else {
+        tx_f = rx_f;
+    }
+
+    v->freq_config_RX.Frequency = rx_f;
+    v->freq_config_TX.Frequency = tx_f;
+    v->pRX = &v->freq_config_RX;
+    v->pTX = &v->freq_config_TX;
+    v->FrequencyReverse = false;
+
+    if (tx_f == rx_f) {
+        v->TX_OFFSET_FREQUENCY           = 0;
+        v->TX_OFFSET_FREQUENCY_DIRECTION = TX_OFFSET_FREQUENCY_DIRECTION_OFF;
+    } else if (tx_f > rx_f) {
+        v->TX_OFFSET_FREQUENCY           = tx_f - rx_f;
+        v->TX_OFFSET_FREQUENCY_DIRECTION = TX_OFFSET_FREQUENCY_DIRECTION_ADD;
+    } else {
+        v->TX_OFFSET_FREQUENCY           = rx_f - tx_f;
+        v->TX_OFFSET_FREQUENCY_DIRECTION = TX_OFFSET_FREQUENCY_DIRECTION_SUB;
+    }
+
+    if (tx_ctcss_tenths != 0xFFFFu) {
+        if (tx_ctcss_tenths == 0u) {
+            v->freq_config_TX.CodeType = CODE_TYPE_OFF;
+            v->freq_config_TX.Code     = 0;
+        } else {
+            v->freq_config_TX.CodeType = CODE_TYPE_CONTINUOUS_TONE;
+            v->freq_config_TX.Code     = k10_match_ctcss(tx_ctcss_tenths);
+        }
+    }
+
+    if (rx_ctcss_tenths != 0xFFFFu) {
+        DCS_CodeType_t new_ct = (rx_ctcss_tenths == 0u) ? CODE_TYPE_OFF : CODE_TYPE_CONTINUOUS_TONE;
+        uint8_t new_code = (rx_ctcss_tenths == 0u) ? 0u : k10_match_ctcss(rx_ctcss_tenths);
+        if (v->freq_config_RX.CodeType != new_ct || v->freq_config_RX.Code != new_code) {
+            v->freq_config_RX.CodeType = new_ct;
+            v->freq_config_RX.Code     = new_code;
+            mode_changed = true;
+        }
+    }
+
+    if (modulation != 0xFFu && modulation < MODULATION_UKNOWN && v->Modulation != (ModulationMode_t)modulation) {
+        v->Modulation = (ModulationMode_t)modulation;
+        mode_changed = true;
+    }
+    if (bandwidth <= 1u && v->CHANNEL_BANDWIDTH != bandwidth) {
+        v->CHANNEL_BANDWIDTH = bandwidth;
+        mode_changed = true;
+    }
+
+    if (flags & 0x02u) {
+        SETTINGS_SaveVfoIndices();
+        SETTINGS_SaveChannel(v->CHANNEL_SAVE, vfo, v, 1);
+    }
+
+    if (band_changed || mode_changed) {
+        RADIO_ConfigureSquelchAndOutputPower(v);
+        RADIO_SelectVfos();
+        RADIO_SetupRegisters(false);
+    } else if (vfo == gEeprom.RX_VFO) {
+        /* Fast zero-pop in-band retune for smooth satellite Doppler tracking */
+        BK4819_SetFrequency(rx_f);
+    }
+
+    gUpdateStatus  = true;
+    gUpdateDisplay = true;
+    return 0u;
+}
+
 void K10_PROTO_CalTx(uint32_t hz, int16_t bias, uint8_t gain, int16_t xtal)
 {
     K10_PROTO_Tune(hz, NULL, &xtal);

@@ -73,6 +73,7 @@ enable_feature(ENABLE_K10
     app/k10_gps.c
     driver/si4732.c
     driver/k10_ble.c
+    driver/k10_dualboot.c
     app/k10_aprs.c
     app/k10_clock.c
     app/k10_proto.c

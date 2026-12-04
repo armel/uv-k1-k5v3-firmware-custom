@@ -23,7 +23,7 @@
 extern uint16_t gBacklightCountdown_500ms;
 extern uint8_t gBacklightBrightness;
 
-#ifdef ENABLE_FEAT_F4HWN
+#if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_K10)
     extern const uint8_t value[11];
 #endif
 
@@ -36,8 +36,10 @@ void BACKLIGHT_UpdateTickless(void);
 void BACKLIGHT_TurnOn();
 void BACKLIGHT_TurnOff();
 bool BACKLIGHT_IsOn();
+#ifndef ENABLE_K10
 void BACKLIGHT_SetBrightness(uint8_t brigtness);
-void BACKLIGHT_Update(void);
 uint8_t BACKLIGHT_GetBrightness(void);
+#endif
+void BACKLIGHT_Update(void);
 
 #endif

@@ -51,6 +51,34 @@ const uint16_t    lowBatteryPeriod = 30;
 
 volatile uint16_t gPowerSave_10ms;
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro fixed 2600 mAh 2S Li-ion pack curve */
+static const uint16_t Voltage2PercentageTable_K10[7][2] = {
+    {820, 100},
+    {805, 95 },
+    {760, 60 },
+    {730, 30 },
+    {700, 10 },
+    {660, 0  },
+    {0,   0  },
+};
+
+unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
+{
+    const uint16_t (*crv)[2] = Voltage2PercentageTable_K10;
+    const int mulipl = 1000;
+    for (unsigned int i = 1; i < ARRAY_SIZE(Voltage2PercentageTable_K10); i++) {
+        if (voltage_10mV > crv[i][0]) {
+            const int a = (crv[i - 1][1] - crv[i][1]) * mulipl / (crv[i - 1][0] - crv[i][0]);
+            const int b = crv[i][1] - a * crv[i][0] / mulipl;
+            const int p = a * voltage_10mV / mulipl + b;
+            return MIN(MAX(p, 0), 100);
+        }
+    }
+
+    return 0;
+}
+#else
 const uint16_t Voltage2PercentageTable[][7][2] = {
     [BATTERY_TYPE_1600_MAH] = {
         {828, 100},
@@ -105,15 +133,6 @@ const uint16_t Voltage2PercentageTable[][7][2] = {
     },
 };
 
-/* Useless (for compilator only)
-static_assert(
-    (ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_1600_MAH]) ==
-    ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_2200_MAH])) &&
-    (ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_2200_MAH]) ==
-    ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_3500_MAH]))
-    );
-*/
-
 unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
 {
     const uint16_t (*crv)[2] = Voltage2PercentageTable[gEeprom.BATTERY_TYPE];
@@ -129,6 +148,7 @@ unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
 
     return 0;
 }
+#endif
 
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON)
 void BATTERY_Sample(const bool bDisplayBatteryLevel)

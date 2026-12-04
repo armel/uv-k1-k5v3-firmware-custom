@@ -23,6 +23,15 @@ bool K10_PROTO_CalTxActive(void);
 void K10_PROTO_PaHook(void);      /* radio.c, after BK4819_SetupPowerAmplifier */
 void K10_PROTO_Tick500ms(void);
 
+/* Real-time RAM-only single-VFO tune (0x07D0): zero flash wear unless
+ * flags bit1 (save_flash) is set. Supports simplex or cross-band RX/TX and
+ * independent CTCSS tones (0.1 Hz units; 0 = off, 0xFFFF = keep).
+ * Returns 0 on success, 1 if busy transmitting, 2 if frequency invalid. */
+uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
+                           uint16_t tx_ctcss_tenths, uint16_t rx_ctcss_tenths,
+                           uint8_t flags, uint8_t req_vfo,
+                           uint8_t modulation, uint8_t bandwidth);
+
 /* stock 0x02D9 / 0x02E0 / 0x02DB: Si4732 AM receiver. SiTune returns the stock
  * status byte (0 ok, 1 chip missing / failed); refclk NULL = keep. */
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk);

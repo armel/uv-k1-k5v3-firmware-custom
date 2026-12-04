@@ -359,7 +359,7 @@ const uint8_t cmds[] = {
             ST7565_Cmd(i);
         }
 
-        // TODO: Release CS??
+        CS_Release();
     }
     #endif
 

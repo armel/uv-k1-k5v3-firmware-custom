@@ -153,6 +153,10 @@ bool RXTX_LOG_IsEnabled(void)
            gEeprom.KEY_1_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG ||
            gEeprom.KEY_2_SHORT_PRESS_ACTION == ACTION_OPT_RXTX_LOG ||
            gEeprom.KEY_2_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG ||
+#ifdef ENABLE_K10
+           gEeprom.KEY_3_SHORT_PRESS_ACTION == ACTION_OPT_RXTX_LOG ||
+           gEeprom.KEY_3_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG ||
+#endif
            gEeprom.KEY_M_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG;
 }
 
@@ -1408,9 +1412,20 @@ void UI_DisplayRxTxLog(void)
         GUI_DisplaySmallest(isTx ? "TX" : "RX", 95, (uint8_t)((row * 8u) + 1u), false, true);
 
         if (gLogDetailMode == RXTX_LOG_DETAIL_SMETER) {
-            if (isTx)
+            if (isTx) {
+#ifdef ENABLE_K10
+                if (entry.sMeter == OUTPUT_POWER_USER)
+                    strcpy(detail, "USER");
+                else if (entry.sMeter == OUTPUT_POWER_HIGH)
+                    strcpy(detail, "HIGH");
+                else if (entry.sMeter == OUTPUT_POWER_MID)
+                    strcpy(detail, "MID");
+                else
+                    strcpy(detail, "LOW");
+#else
                 strcpy(detail, gSubMenu_TXP[MIN(entry.sMeter, ARRAY_SIZE(gSubMenu_TXP) - 1u)]);
-            else
+#endif
+            } else
                 RXTX_LOG_FormatSMeter(entry.sMeter, detail);
         } else if (gLogDetailMode == RXTX_LOG_DETAIL_BATT) {
             const uint16_t volt = RXTX_LOG_BATT_OFFSET + entry.battVolt;

@@ -169,8 +169,14 @@ enum
     MENU_F1LONG,
     MENU_F2SHRT,
     MENU_F2LONG,
+#ifdef ENABLE_K10
+    MENU_F3SHRT,
+    MENU_F3LONG,
+#endif
     MENU_MLONG,
+#ifndef ENABLE_K10
     MENU_BATTYP,
+#endif
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
     MENU_SET_SAV
 #endif
@@ -213,7 +219,11 @@ uint8_t UI_MENU_CategoryItemCount(uint8_t cat);
 extern const uint8_t FIRST_HIDDEN_MENU_ITEM;
 extern const t_menu_item MenuList[];
 
+#ifdef ENABLE_K10
+extern const char* const            gSubMenu_TXP[4];
+#else
 extern const char* const            gSubMenu_TXP[8];
+#endif
 extern const char* const            gSubMenu_SFT_D[3];
 extern const char* const            gSubMenu_W_N[2];
 extern const char* const            gSubMenu_OFF_ON[2];
@@ -234,7 +244,11 @@ extern const char* const            gSubMenu_D_RSP[4];
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_K10
+    extern const char* const        gSubMenu_SET_PWR[3];
+#else
     extern const char* const        gSubMenu_SET_PWR[7];
+#endif
     extern const char* const        gSubMenu_SET_PTT[2];
     extern const char* const        gSubMenu_SET_TOT[4];
     extern const char* const        gSubMenu_SET_LCK[];
@@ -272,9 +286,13 @@ extern const char* const            gSubMenu_ROGER[3];
 extern const char* const            gSubMenu_RESET[2];
 extern const char* const            gSubMenu_F_LOCK[F_LOCK_LEN];
 extern const char* const            gSubMenu_RX_TX[4];
+#ifdef ENABLE_K10
+extern const char* const            gSubMenu_BAT_TXT[2];
+#else
 extern const char* const            gSubMenu_BAT_TXT[3];
 extern const char* const            gSubMenu_BATTYP[5];
 extern const char* const            gSubMenu_SET_NAV[2];
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
     extern const char* const        gSubMenu_SCRAMBLER[11];

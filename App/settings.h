@@ -138,8 +138,10 @@ enum ACTION_OPT_t {
     ACTION_OPT_SPECTRUM       = 25,   /* resident spectrum (ENABLE_SPECTRUM) */
     ACTION_OPT_GPS            = 26,   /* UV-K10 Pro: toggle the built-in GNSS */
     ACTION_OPT_BLE            = 27,   /* UV-K10 Pro: toggle the BLE module */
+    ACTION_OPT_APRS_POS       = 28,   /* UV-K10 Pro: transmit APRS position beacon */
+    ACTION_OPT_APRS_HIS       = 29,   /* UV-K10 Pro: open APRS history list */
 
-    ACTION_OPT_LEN            = 28
+    ACTION_OPT_LEN            = 30
 };
 
 #ifdef ENABLE_VOICE
@@ -295,6 +297,10 @@ typedef struct {
     uint8_t               field79_0x97;
 
     uint8_t               KEY_M_LONG_PRESS_ACTION;
+#ifdef ENABLE_K10
+    uint8_t               KEY_3_SHORT_PRESS_ACTION;
+    uint8_t               KEY_3_LONG_PRESS_ACTION;
+#endif
     uint8_t               BACKLIGHT_MIN;
     uint8_t               BACKLIGHT_MAX;
     BATTERY_Type_t        BATTERY_TYPE;

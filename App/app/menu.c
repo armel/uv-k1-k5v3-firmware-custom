@@ -24,7 +24,7 @@
     #include "app/fm.h"
 #endif
 #include "app/generic.h"
-#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+#if defined(ENABLE_FEAT_F4HWN_FULL_WATCH) || defined(ENABLE_K10)
     #include "app/action.h"
 #endif
 #include "app/menu.h"
@@ -109,7 +109,11 @@ static void MENU_ApplyConfigBank(uint8_t bank)
     /* Cancel a temporary forced-backlight mode from the previous bank. */
     gBackLight             = false;
     gBacklightTimeOriginal = 0;
+#ifdef ENABLE_K10
+    BACKLIGHT_TurnOn();
+#else
     BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
 
     /* Reapply the complete live LCD setup without a software reset. This also
      * commits the new bank's inversion and contrast before the next redraw. */
@@ -281,6 +285,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = 61;
             break;
 
+#ifndef ENABLE_K10
         case MENU_ABR_MIN:
             //*pMin = 0;
             *pMax = 9;
@@ -290,6 +295,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMin = 1;
             *pMax = 10;
             break;
+#endif
 
         case MENU_F_LOCK:
             //*pMin = 0;
@@ -377,7 +383,9 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_200TX:
         case MENU_500TX:
 #endif
+#ifndef ENABLE_K10
         case MENU_350EN:
+#endif
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_SCREN:
 #endif
@@ -465,6 +473,10 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_F1LONG:
         case MENU_F2SHRT:
         case MENU_F2LONG:
+#ifdef ENABLE_K10
+        case MENU_F3SHRT:
+        case MENU_F3LONG:
+#endif
         case MENU_MLONG:
             //*pMin = 0;
             *pMax = SIDEFUNCTION_COUNT - 1;
@@ -586,7 +598,18 @@ void MENU_AcceptSetting(void)
             return;
 
         case MENU_TXP:
+#ifdef ENABLE_K10
+            if (gSubMenuSelection == 0)
+                gTxVfo->OUTPUT_POWER = OUTPUT_POWER_USER;
+            else if (gSubMenuSelection == 1)
+                gTxVfo->OUTPUT_POWER = OUTPUT_POWER_LOW1;
+            else if (gSubMenuSelection == 2)
+                gTxVfo->OUTPUT_POWER = OUTPUT_POWER_MID;
+            else
+                gTxVfo->OUTPUT_POWER = OUTPUT_POWER_HIGH;
+#else
             gTxVfo->OUTPUT_POWER = gSubMenuSelection;
+#endif
             gRequestSaveChannel = 1;
             return;
 
@@ -721,6 +744,7 @@ void MENU_AcceptSetting(void)
             #endif
             break;
 
+#ifndef ENABLE_K10
         case MENU_ABR_MIN:
             gEeprom.BACKLIGHT_MIN = gSubMenuSelection;
             gEeprom.BACKLIGHT_MAX = MAX(gSubMenuSelection + 1 , gEeprom.BACKLIGHT_MAX);
@@ -730,6 +754,7 @@ void MENU_AcceptSetting(void)
             gEeprom.BACKLIGHT_MAX = gSubMenuSelection;
             gEeprom.BACKLIGHT_MIN = MIN(gSubMenuSelection - 1, gEeprom.BACKLIGHT_MIN);
             break;
+#endif
 
         case MENU_ABR_ON_TX_RX:
             gSetting_backlight_on_tx_rx = gSubMenuSelection;
@@ -901,11 +926,13 @@ void MENU_AcceptSetting(void)
             gSetting_500TX = gSubMenuSelection;
             break;
 #endif
+#ifndef ENABLE_K10
         case MENU_350EN:
             gSetting_350EN       = gSubMenuSelection;
             gVfoConfigureMode    = VFO_CONFIGURE_RELOAD;
             gFlagResetVfos       = true;
             break;
+#endif
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_SCREN:
             gSetting_ScrambleEnable = gSubMenuSelection;
@@ -935,6 +962,10 @@ void MENU_AcceptSetting(void)
         case MENU_F1LONG:
         case MENU_F2SHRT:
         case MENU_F2LONG:
+#ifdef ENABLE_K10
+        case MENU_F3SHRT:
+        case MENU_F3LONG:
+#endif
         case MENU_MLONG:
             {
                 uint8_t * fun[]= {
@@ -942,8 +973,17 @@ void MENU_AcceptSetting(void)
                     &gEeprom.KEY_1_LONG_PRESS_ACTION,
                     &gEeprom.KEY_2_SHORT_PRESS_ACTION,
                     &gEeprom.KEY_2_LONG_PRESS_ACTION,
+#ifdef ENABLE_K10
+                    &gEeprom.KEY_3_SHORT_PRESS_ACTION,
+                    &gEeprom.KEY_3_LONG_PRESS_ACTION,
+#endif
                     &gEeprom.KEY_M_LONG_PRESS_ACTION};
-                *fun[UI_MENU_GetCurrentMenuId()-MENU_F1SHRT] = gSubMenuSelection;
+                uint8_t sel = (uint8_t)gSubMenuSelection;
+#ifdef ENABLE_K10
+                if (!ACTION_IsAvailable(sel))
+                    sel = ACTION_OPT_NONE;
+#endif
+                *fun[UI_MENU_GetCurrentMenuId()-MENU_F1SHRT] = sel;
             }
             break;
 
@@ -1002,13 +1042,21 @@ static void MENU_ClampSelection(int8_t Direction)
         return;
     }
 
-    if (!MENU_GetLimits(UI_MENU_GetCurrentMenuId(), &Min, &Max))
+    const uint8_t menu_id = UI_MENU_GetCurrentMenuId();
+    if (!MENU_GetLimits(menu_id, &Min, &Max))
     {
         int32_t Selection = gSubMenuSelection;
         if (Selection < Min) Selection = Min;
         else
         if (Selection > Max) Selection = Max;
-        gSubMenuSelection = NUMBER_AddWithWraparound(Selection, Direction, Min, Max);
+        Selection = NUMBER_AddWithWraparound(Selection, Direction, Min, Max);
+#ifdef ENABLE_K10
+        if (menu_id >= MENU_F1SHRT && menu_id <= MENU_MLONG) {
+            for (int32_t i = 0; i <= Max - Min && !ACTION_IsAvailable((uint8_t)Selection); i++)
+                Selection = NUMBER_AddWithWraparound(Selection, Direction, Min, Max);
+        }
+#endif
+        gSubMenuSelection = Selection;
     }
 }
 
@@ -1037,7 +1085,18 @@ void MENU_ShowCurrentSetting(void)
             break;
 
         case MENU_TXP:
+#ifdef ENABLE_K10
+            if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_USER)
+                gSubMenuSelection = 0;
+            else if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_HIGH)
+                gSubMenuSelection = 3;
+            else if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_MID)
+                gSubMenuSelection = 2;
+            else
+                gSubMenuSelection = 1;
+#else
             gSubMenuSelection = gTxVfo->OUTPUT_POWER;
+#endif
             break;
 
         case MENU_RESET:
@@ -1156,6 +1215,7 @@ void MENU_ShowCurrentSetting(void)
             #endif
             break;
 
+#ifndef ENABLE_K10
         case MENU_ABR_MIN:
             gSubMenuSelection = gEeprom.BACKLIGHT_MIN;
             break;
@@ -1163,6 +1223,7 @@ void MENU_ShowCurrentSetting(void)
         case MENU_ABR_MAX:
             gSubMenuSelection = gEeprom.BACKLIGHT_MAX;
             break;
+#endif
 
         case MENU_ABR_ON_TX_RX:
             gSubMenuSelection = gSetting_backlight_on_tx_rx;
@@ -1281,9 +1342,11 @@ void MENU_ShowCurrentSetting(void)
             break;
 
 #endif
+#ifndef ENABLE_K10
         case MENU_350EN:
             gSubMenuSelection = gSetting_350EN;
             break;
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_SCREN:
@@ -1305,6 +1368,10 @@ void MENU_ShowCurrentSetting(void)
         case MENU_F1LONG:
         case MENU_F2SHRT:
         case MENU_F2LONG:
+#ifdef ENABLE_K10
+        case MENU_F3SHRT:
+        case MENU_F3LONG:
+#endif
         case MENU_MLONG:
         {
             uint8_t * fun[]= {
@@ -1312,10 +1379,18 @@ void MENU_ShowCurrentSetting(void)
                 &gEeprom.KEY_1_LONG_PRESS_ACTION,
                 &gEeprom.KEY_2_SHORT_PRESS_ACTION,
                 &gEeprom.KEY_2_LONG_PRESS_ACTION,
+#ifdef ENABLE_K10
+                &gEeprom.KEY_3_SHORT_PRESS_ACTION,
+                &gEeprom.KEY_3_LONG_PRESS_ACTION,
+#endif
                 &gEeprom.KEY_M_LONG_PRESS_ACTION};
             uint8_t id = *fun[UI_MENU_GetCurrentMenuId()-MENU_F1SHRT];
 
+#ifdef ENABLE_K10
+            gSubMenuSelection = (id < ACTION_OPT_LEN && ACTION_IsAvailable(id)) ? id : ACTION_OPT_NONE;
+#else
             gSubMenuSelection = id < ACTION_OPT_LEN ? id : ACTION_OPT_NONE;
+#endif
             break;
         }
 

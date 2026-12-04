@@ -494,6 +494,8 @@ static void k10_rgb_apply(void)
         if (k10_rgb_flags & 2u)      r = true;
         else if (k10_rgb_flags & 1u) g = true;
         else                         r = g = b = true;
+    } else if (k10_rgb_flags & 2u) {
+        r = true;   /* allow red LED pulse in deep sleep / TX when backlight is off */
     }
     if (r) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_6);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6);
     if (g) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_15); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);

@@ -141,6 +141,10 @@ void usbd_cdc_acm_bulk_out(uint8_t ep, uint32_t nbytes)
             pointer += size;
         }
 
+        if (pointer >= rx_buf->size)
+        {
+            pointer = 0;
+        }
         *rx_buf->write_pointer = pointer;
     }
 

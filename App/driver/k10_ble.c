@@ -255,7 +255,11 @@ static void test_line(void)
 
 void K10_BLE_Service10ms(void)
 {
+#ifdef ENABLE_FEAT_F4HWN_SLEEP
+    K10_BLE_SetEnabled(gSetting_k10_ble && !gWakeUp);
+#else
     K10_BLE_SetEnabled(gSetting_k10_ble);
+#endif
     if (!gOn)
         return;
 

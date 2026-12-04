@@ -58,6 +58,15 @@ void HardFault_Handler(void)
 {
   while (1)
   {
+#ifdef ENABLE_K10
+    /* The K10 switch does not cut the MCU supply and SysTick cannot run here:
+     * without this a crashed radio looks off when switched off but keeps
+     * spinning at 48 MHz. Reset; BOARD_Init then powers off properly. */
+    uint32_t n = 0;
+    while (!(GPIOB->IDR & (1u << 7)))
+      if (++n > 100000u)
+        NVIC_SystemReset();
+#endif
   }
 }
 

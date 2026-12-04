@@ -94,6 +94,10 @@ const t_menu_item MenuList[] =
     {"F1Long",      MENU_F1LONG        },
     {"F2Shrt",      MENU_F2SHRT        },
     {"F2Long",      MENU_F2LONG        },
+#ifdef ENABLE_K10
+    {"F3Shrt",      MENU_F3SHRT        },
+    {"F3Long",      MENU_F3LONG        },
+#endif
     {"M Long",      MENU_MLONG         },
 
     {"KeyLck",      MENU_AUTOLK        }, // was "AUTOLk"
@@ -200,7 +204,9 @@ const t_menu_item MenuList[] =
     {"Tx 350",      MENU_350TX         }, // was "350TX"
     {"Tx 500",      MENU_500TX         }, // was "500TX"
 #endif
+#ifndef ENABLE_K10
     {"350 En",      MENU_350EN         }, // was "350EN"
+#endif
 #ifndef ENABLE_FEAT_F4HWN
     {"ScraEn",      MENU_SCREN         }, // was "SCREN"
 #endif
@@ -208,8 +214,10 @@ const t_menu_item MenuList[] =
     {"FrCali",      MENU_F_CALI        }, // reference xtal calibration
 #endif
     {"BatCal",      MENU_BATCAL        }, // battery voltage calibration
+#ifndef ENABLE_K10
     {"BatTyp",      MENU_BATTYP        }, // battery type 1600/2200mAh
     {"SetNav",      MENU_SET_NAV       }, // set navigation (LEFT / RIGHT or UP / DOWN)
+#endif
     {"Reset",       MENU_RESET         }, // might be better to move this to the hidden menu items ?
 
     {"",                              0xff               }  // end of list - DO NOT delete or move this this
@@ -220,6 +228,11 @@ const uint8_t FIRST_HIDDEN_MENU_ITEM = MENU_F_LOCK;
 const char* const gSubMenu_TXP[] =
 {
     "USER",
+#ifdef ENABLE_K10
+    "LOW",
+    "MIDDLE",
+    "HIGH"
+#else
     "LOW 1",
     "LOW 2",
     "LOW 3",
@@ -227,6 +240,7 @@ const char* const gSubMenu_TXP[] =
     "LOW 5",
     "MID",
     "HIGH"
+#endif
 };
 
 const char* const gSubMenu_SFT_D[] =
@@ -339,7 +353,11 @@ const char* const gSubMenu_RESET[] =
 
 const char* const gSubMenu_F_LOCK[] =
 {
+#ifdef ENABLE_K10
+    "DEFAULT\nALL 7\nBANDS",
+#else
     "DEFAULT+\n137-174\n400-470",
+#endif
     "FCC HAM\n144-148\n420-450",
 #ifdef ENABLE_FEAT_F4HWN_CA
     "CA HAM\n144-148\n430-450",
@@ -370,9 +388,12 @@ const char* const gSubMenu_BAT_TXT[] =
 {
     "NONE",
     "VOLTAGE",
+#ifndef ENABLE_K10
     "PERCENT"
+#endif
 };
 
+#ifndef ENABLE_K10
 const char* const gSubMenu_BATTYP[] =
 {
     "1600mAh K5",
@@ -387,6 +408,7 @@ const char* const gSubMenu_SET_NAV[] =
     "LEFT\nRIGHT\nUV-K1",
     "UP\nDOWN\nUV-K5(8)",
 };
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
 const char* const gSubMenu_SCRAMBLER[] =
@@ -408,6 +430,11 @@ const char* const gSubMenu_SCRAMBLER[] =
 #ifdef ENABLE_FEAT_F4HWN
     const char* const gSubMenu_SET_PWR[] =
     {
+#ifdef ENABLE_K10
+        "LOW",
+        "MIDDLE",
+        "HIGH"
+#else
         "< 20m",
         "125m",
         "250m",
@@ -415,6 +442,7 @@ const char* const gSubMenu_SCRAMBLER[] =
         "1",
         "2",
         "5"
+#endif
     };
 
     const char* const gSubMenu_SET_PTT[] =
@@ -519,7 +547,9 @@ const char* const gSubMenu_SCRAMBLER[] =
     X(ACTION_OPT_TONECALL,       "TONE CALL") \
     X(ACTION_OPT_SPECTRUM,       "SPECTRUM") \
     X(ACTION_OPT_GPS,            "GPS") \
-    X(ACTION_OPT_BLE,            "BLE")
+    X(ACTION_OPT_BLE,            "BLE") \
+    X(ACTION_OPT_APRS_POS,       "APRS\nBEACON") \
+    X(ACTION_OPT_APRS_HIS,       "APRS\nHISTORY")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char *const gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN] =
@@ -622,7 +652,11 @@ static const uint8_t CatScan[]    = {
 #endif
 };
 static const uint8_t CatKeys[]    = {
-    MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG, MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
+    MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG,
+#ifdef ENABLE_K10
+    MENU_F3SHRT, MENU_F3LONG,
+#endif
+    MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     MENU_SET_KEY,
 #endif
@@ -657,7 +691,17 @@ static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_
 #ifdef ENABLE_K10
 static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_ASSID, MENU_K10_APATH, MENU_K10_ABCN, MENU_K10_ACMNT, MENU_K10_CLOCK, MENU_K10_TZ };
 #endif
-static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
+static const uint8_t CatService[] = {
+    MENU_F_LOCK,
+#ifndef ENABLE_K10
+    MENU_350EN,
+#endif
+    MENU_BATCAL,
+#ifndef ENABLE_K10
+    MENU_BATTYP, MENU_SET_NAV,
+#endif
+    MENU_RESET
+};
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
 
@@ -1113,6 +1157,10 @@ void UI_DisplayMenu(void)
         case MENU_SET_PWR:
 #endif
         {
+#ifdef ENABLE_K10
+            choiceTable = (m == MENU_SET_PWR) ? gSubMenu_SET_PWR : gSubMenu_TXP;
+            goto copy_menu_choice;
+#else
             int32_t power = gSubMenuSelection;
 #ifdef ENABLE_FEAT_F4HWN
             if (m == MENU_SET_PWR)
@@ -1125,6 +1173,7 @@ void UI_DisplayMenu(void)
             }
             sprintf(String, "%s\n%sW", gSubMenu_TXP[power], gSubMenu_SET_PWR[power - 1]);
             break;
+#endif
         }
 
         case MENU_R_DCS:
@@ -1228,6 +1277,7 @@ void UI_DisplayMenu(void)
             break;
         }
 
+#ifndef ENABLE_K10
         case MENU_ABR_MIN:
         case MENU_ABR_MAX:
             sprintf(String, "%d", gSubMenuSelection);
@@ -1237,6 +1287,7 @@ void UI_DisplayMenu(void)
             //else if(BACKLIGHT_GetBrightness() < 4)
             //    BACKLIGHT_SetBrightness(4);
             break;
+#endif
 
         case MENU_AM:
             strcpy(String, gModulationStr[gSubMenuSelection]);
@@ -1263,7 +1314,9 @@ void UI_DisplayMenu(void)
         case MENU_200TX:
         case MENU_500TX:
 #endif
+#ifndef ENABLE_K10
         case MENU_350EN:
+#endif
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_SCREN:
 #endif
@@ -1580,7 +1633,11 @@ void UI_DisplayMenu(void)
                     BATTERY_VoltsToPercent(gBatteryVoltageAverage));
                 UI_PrintStringSmallNormal(val, menu_item_x1 - 1, menu_item_x2, 3);
 
+#ifdef ENABLE_K10
+                UI_PrintStringSmallNormal("2600mAh K10", menu_item_x1 - 1, menu_item_x2, 5);
+#else
                 UI_PrintStringSmallNormal(gSubMenu_BATTYP[gEeprom.BATTERY_TYPE], menu_item_x1 - 1, menu_item_x2, 5);
+#endif
 
                 already_printed = true;
                 break;
@@ -1665,6 +1722,7 @@ void UI_DisplayMenu(void)
             break;
         }
 
+#ifndef ENABLE_K10
         case MENU_BATTYP:
             choiceTable = gSubMenu_BATTYP;
             goto copy_menu_choice;
@@ -1672,6 +1730,7 @@ void UI_DisplayMenu(void)
         case MENU_SET_NAV:
             choiceTable = gSubMenu_SET_NAV;
             goto copy_menu_choice;
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
         case MENU_SET_CFG:
@@ -1685,6 +1744,10 @@ void UI_DisplayMenu(void)
         case MENU_F1LONG:
         case MENU_F2SHRT:
         case MENU_F2LONG:
+#ifdef ENABLE_K10
+        case MENU_F3SHRT:
+        case MENU_F3LONG:
+#endif
         case MENU_MLONG:
         {
             const uint8_t action = gSubMenuSelection;

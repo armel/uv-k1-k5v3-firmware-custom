@@ -164,7 +164,11 @@ void SETTINGS_InitEEPROM(void)
         gEeprom.NOAA_AUTO_SCAN   = (Data[3] <  2) ? Data[3] : false;
     #endif
     gEeprom.KEY_LOCK = (Data[4] & 0x01) != 0;
+#ifdef ENABLE_K10
+    gEeprom.SET_NAV = false;
+#else
     gEeprom.SET_NAV = (Data[4] & 0x40) != 0;
+#endif
     #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
         gEeprom.MENU_LOCK = (Data[4] & 0x02) != 0;
         gEeprom.SET_KEY = ((Data[4] >> 2) & 0x0F) > 4 ? 0 : (Data[4] >> 2) & 0x0F;
@@ -321,7 +325,11 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     gEeprom.ROGER                          = (Data[1] <  3) ? Data[1] : ROGER_MODE_OFF;
     gEeprom.REPEATER_TAIL_TONE_ELIMINATION = (Data[2] < 11) ? Data[2] : 0;
     gEeprom.TX_VFO                         = (Data[3] <  2) ? Data[3] : 0;
+#ifdef ENABLE_K10
+    gEeprom.BATTERY_TYPE                   = BATTERY_TYPE_2500_MAH;
+#else
     gEeprom.BATTERY_TYPE                   = (Data[4] < BATTERY_TYPE_UNKNOWN) ? Data[4] : BATTERY_TYPE_1600_MAH;
+#endif
 
     // 0ED0..0ED7
     PY25Q16_ReadBuffer(0x00A0A8 + 0x40, Data, 8);
@@ -408,7 +416,11 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     gSetting_200TX             = (Data[3] < 2) ? Data[3] : false;
     gSetting_500TX             = (Data[4] < 2) ? Data[4] : false;
 #endif
+#ifdef ENABLE_K10
+    gSetting_350EN             = true;
+#else
     gSetting_350EN             = (Data[5] < 2) ? Data[5] : true;
+#endif
 #ifdef ENABLE_FEAT_F4HWN
     gSetting_ScrambleEnable    = false;
 #else
@@ -501,7 +513,11 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         const bool set_ptt_scn_sav_valid = !set_ptt_scn_sav_erased && set_ptt_scn_sav < 4;
 #endif
+#ifdef ENABLE_K10
+        gSetting_set_pwr = (((Data[7] & 0xF0) >> 4) < 3) ? ((Data[7] & 0xF0) >> 4) : 0;
+#else
         gSetting_set_pwr = (((Data[7] & 0xF0) >> 4) < 7) ? ((Data[7] & 0xF0) >> 4) : 0;
+#endif
         gSetting_set_ptt = set_ptt_scn_sav_valid ? (set_ptt_scn_sav & 0x01) : 0;
 #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
         gSetting_set_scn = set_ptt_scn_sav_valid ? ((set_ptt_scn_sav & 0x02) == 0) : 0;
@@ -532,6 +548,9 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         gSetting_set_inv = 0;
 #endif
 #ifdef ENABLE_K10
+        /* K10: Data[0]/Data[1] store Side Key 3 short/long press actions */
+        gEeprom.KEY_3_SHORT_PRESS_ACTION = (Data[0] < ACTION_OPT_LEN) ? Data[0] : ACTION_OPT_APRS_POS;
+        gEeprom.KEY_3_LONG_PRESS_ACTION  = (Data[1] < ACTION_OPT_LEN) ? Data[1] : ACTION_OPT_APRS_HIS;
         /* K10: bit 7 of this byte = BLE on (the lock mode only uses low bits) */
         gSetting_k10_ble = (Data[2] != 0xFF) && (Data[2] & 0x80);
         gSetting_set_lck = ((Data[2] & 0x7F) < SET_LCK_LEN) ? (Data[2] & 0x7F) : SET_LCK_KEYS;
@@ -1291,6 +1310,10 @@ void SETTINGS_SaveSettings(void)
     tmp |= gSetting_k10_gps ? 0 : (1 << 1);   /* bit 1 unused upstream; 0 = GPS on */
 #endif
 
+#ifdef ENABLE_K10
+    State[0] = gEeprom.KEY_3_SHORT_PRESS_ACTION;
+    State[1] = gEeprom.KEY_3_LONG_PRESS_ACTION;
+#endif
     State[2] = gSetting_set_lck;
 #ifdef ENABLE_K10
     if (gSetting_k10_ble)

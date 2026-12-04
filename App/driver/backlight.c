@@ -34,6 +34,94 @@
     #include "misc.h"
 #endif
 
+// this is decremented once every 500ms
+uint16_t gBacklightCountdown_500ms = 0;
+bool gUpdateBacklight = false;
+bool backlightOn;
+
+#ifdef ENABLE_FEAT_F4HWN_SLEEP
+    uint16_t gSleepModeCountdown_500ms = 0;
+#endif
+
+static void BACKLIGHT_Sound(void)
+{
+    if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_SOUND ||
+        gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_ALL
+#ifdef ENABLE_FEAT_F4HWN_LOGO
+        || gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_LOGO
+#endif
+    )
+    {
+        AUDIO_PlayBeep(BEEP_880HZ_60MS_TRIPLE_BEEP);
+        AUDIO_PlayBeep(BEEP_880HZ_60MS_TRIPLE_BEEP);
+    }
+
+    gK5startup = false;
+}
+
+#ifdef ENABLE_K10
+
+void BACKLIGHT_InitHardware(void)
+{
+    /* K10: RGB LCD backlight + PA13 keypad light, plain GPIO on/off only */
+}
+
+void BACKLIGHT_UpdateTickless(void)
+{
+}
+
+void BACKLIGHT_Update(void)
+{
+}
+
+void BACKLIGHT_TurnOn(void)
+{
+    #ifdef ENABLE_FEAT_F4HWN_SLEEP
+        gSleepModeCountdown_500ms = gSetting_set_off * 120;
+    #endif
+
+    if (gEeprom.BACKLIGHT_TIME == 0) {
+        BACKLIGHT_TurnOff();
+        #ifdef ENABLE_FEAT_F4HWN
+            if (gK5startup)
+                BACKLIGHT_Sound();
+        #endif
+        return;
+    }
+
+    backlightOn = true;
+    K10_RgbState(0x80u, true);
+
+    #ifdef ENABLE_FEAT_F4HWN
+        if (gK5startup)
+            BACKLIGHT_Sound();
+    #endif
+
+    switch (gEeprom.BACKLIGHT_TIME) {
+        default:
+        case 1 ... 60:  // 5 sec * value
+            gBacklightCountdown_500ms = 1 + (gEeprom.BACKLIGHT_TIME * 5) * 2;
+            break;
+        case 61:    // always on
+            gBacklightCountdown_500ms = 0;
+            break;
+    }
+}
+
+void BACKLIGHT_TurnOff(void)
+{
+    K10_RgbState(0x80u, false);
+    gBacklightCountdown_500ms = 0;
+    backlightOn = false;
+}
+
+bool BACKLIGHT_IsOn(void)
+{
+    return backlightOn;
+}
+
+#else
+
 #define PWM_FREQ 4000
 // 32 levels keep every step of the value[] table distinct after
 // quantization while halving the DMA duty cycle buffer (128 bytes saved)
@@ -46,11 +134,6 @@
 #define DMA_CHANNEL LL_DMA_CHANNEL_7
 
 static uint32_t dutyCycle[DUTY_CYCLE_LEVELS];
-
-// this is decremented once every 500ms
-uint16_t gBacklightCountdown_500ms = 0;
-bool gUpdateBacklight = false;
-bool backlightOn;
 
 static uint8_t currentIndex = 0;
 static int16_t currentBrightness = 0;
@@ -68,9 +151,7 @@ static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness);
     #define BL_STARTUP_FADE_STEP_MS 12
     // First PWM value that produces a non-zero duty cycle with 32 levels.
     #define BL_STARTUP_VISIBLE_MIN  ((255 + DUTY_CYCLE_LEVELS - 1) / DUTY_CYCLE_LEVELS)
-#endif
 
-#ifdef ENABLE_FEAT_F4HWN
     const uint8_t value[] = {
         0,    // 0 off
         8,    // 1 visible in the dark
@@ -86,15 +167,8 @@ static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness);
     };
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_SLEEP
-    uint16_t gSleepModeCountdown_500ms = 0;
-#endif
-
 void BACKLIGHT_InitHardware()
 {
-#ifdef ENABLE_K10
-    return;   /* K10: RGB LCD backlight + PA13 keypad light, plain GPIO */
-#endif
     LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM7);
     LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
 
@@ -124,22 +198,6 @@ void BACKLIGHT_InitHardware()
     LL_DMA_SetMemoryAddress(DMA1, DMA_CHANNEL, (uint32_t)dutyCycle);
     LL_DMA_SetPeriphAddress(DMA1, DMA_CHANNEL, (uint32_t)(&GPIO_PORT(GPIO_PIN_BACKLIGHT)->BSRR));
     LL_DMA_SetDataLength(DMA1, DMA_CHANNEL, sizeof(dutyCycle) / sizeof(uint32_t));
-}
-
-static void BACKLIGHT_Sound(void)
-{
-    if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_SOUND ||
-        gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_ALL
-#ifdef ENABLE_FEAT_F4HWN_LOGO
-        || gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_LOGO
-#endif
-    )
-    {
-        AUDIO_PlayBeep(BEEP_880HZ_60MS_TRIPLE_BEEP);
-        AUDIO_PlayBeep(BEEP_880HZ_60MS_TRIPLE_BEEP);
-    }
-
-    gK5startup = false;
 }
 
 void BACKLIGHT_UpdateTickless(void) {
@@ -251,14 +309,6 @@ bool BACKLIGHT_IsOn()
 
 static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness)
 {
-#ifdef ENABLE_K10
-    /* On/off only: the BLMin (dimmed) level and below count as off, so the
-     * light follows BLTime like stock instead of staying lit when BLMin > 0. */
-    K10_RgbState(0x80u, brightness > value[gEeprom.BACKLIGHT_MIN]);
-    return;
-#endif
-    // printf("BL: %d\n", brigtness);
-
     if (0 == brightness)
     {
         LL_TIM_DisableCounter(TIMx);
@@ -331,3 +381,5 @@ uint8_t BACKLIGHT_GetBrightness(void)
 {
     return currentIndex;
 }
+
+#endif /* ENABLE_K10 */

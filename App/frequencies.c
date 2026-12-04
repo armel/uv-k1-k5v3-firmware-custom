@@ -169,6 +169,13 @@ int32_t TX_freq_check(const uint32_t Frequency)
     switch (gSetting_F_LOCK)
     {
         case F_LOCK_DEF:
+#ifdef ENABLE_K10
+            /* UV-K10 Pro factory calibration natively covers all 7 bands (0..6) */
+            for (uint32_t i = 0; i < ARRAY_SIZE(frequencyBandTable); i++)
+                if (Frequency >= frequencyBandTable[i].lower && Frequency < frequencyBandTable[i].upper)
+                    return 0;
+            break;
+#else
             if (Frequency >= frequencyBandTable[BAND3_137MHz].lower && Frequency < frequencyBandTable[BAND3_137MHz].upper)
                 return 0;
             if (Frequency >= frequencyBandTable[BAND4_174MHz].lower && Frequency < frequencyBandTable[BAND4_174MHz].upper)
@@ -191,6 +198,7 @@ int32_t TX_freq_check(const uint32_t Frequency)
             #endif
                     return 0;
             break;
+#endif
 
         case F_LOCK_FCC:
             if (Frequency >= 14400000 && Frequency < 14800000)
