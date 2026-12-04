@@ -39,7 +39,7 @@ static inline void Flashlight_Toggle(){ GPIO_TogglePin(GPIO_PIN_FLASHLIGHT); }
                 if (c >= 18) {
                     next = gFlashLightBlinkCounter + 7 * u;
                     c = 0;
-                } else if(c==7 || c==9 || c==11) {
+                } else if(c==6 || c==7 || c==9 || c==11 || c==12) {
                     next = gFlashLightBlinkCounter + 3 * u;
                 } else {
                     next = gFlashLightBlinkCounter + u;
