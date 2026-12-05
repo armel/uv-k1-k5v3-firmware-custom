@@ -14,9 +14,6 @@
  *     limitations under the License.
  */
 
-#ifdef ENABLE_K10
-#include "driver/k10_ble.h"
-#endif
 #include "scheduler.h"
 #include "app/chFrScanner.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -50,7 +47,7 @@
 
 static volatile uint32_t gGlobalSysTickCounter;
 
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_K5VIEWER)
 uint32_t SCHEDULER_GetTick10ms(void)
 {
     return gGlobalSysTickCounter;
@@ -64,7 +61,6 @@ void SysTick_Handler(void)
 
 #ifdef ENABLE_K10
     BOARD_K10_PowerTick10ms();
-    K10_BLE_Isr10ms();
 #endif
     
     gNextTimeslice = true;

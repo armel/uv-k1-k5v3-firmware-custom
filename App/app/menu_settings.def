@@ -49,6 +49,9 @@ MENU_SETTING(MENU_SET_MET, gSetting_set_met, 0, ARRAY_SIZE(gSubMenu_SET_MET) - 1
 #if defined(ENABLE_FEAT_F4HWN)
 MENU_SETTING(MENU_SET_GUI, gSetting_set_gui, 0, ARRAY_SIZE(gSubMenu_SET_MET) - 1)
 #endif
+#if defined(ENABLE_FEAT_F4HWN_SET_FNT)
+MENU_SETTING(MENU_SET_FNT, gSetting_set_fnt, 0, FONT_VARIANT_COUNT - 1)
+#endif
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_SCAN_FASTER)
 MENU_SETTING(MENU_SET_SCN, gSetting_set_scn, 0, ARRAY_SIZE(gSubMenu_SET_SCN) - 1)
 #endif
@@ -60,9 +63,6 @@ MENU_SETTING(MENU_SET_TMR, gSetting_set_tmr, 0, ARRAY_SIZE(gSubMenu_OFF_ON) - 1)
 #ifdef ENABLE_K10
 MENU_SETTING(MENU_K10_GPS, gSetting_k10_gps, 0, ARRAY_SIZE(gSubMenu_OFF_ON) - 1)
 MENU_SETTING(MENU_K10_BLE, gSetting_k10_ble, 0, ARRAY_SIZE(gSubMenu_OFF_ON) - 1)
-MENU_SETTING(MENU_K10_ASSID, gK10Aprs.ssid, 0, 15)
-MENU_SETTING(MENU_K10_APATH, gK10Aprs.path, 0, 2)
-MENU_SETTING(MENU_K10_ABCN, gK10Aprs.interval, 0, 60)
 MENU_SETTING(MENU_K10_TZ, gK10TzIdx, 0, 52)
 #endif
 #endif

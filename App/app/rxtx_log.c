@@ -20,6 +20,7 @@
 #include "driver/py25q16.h"
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
+#include "fw_assets.h"
 #include "helper/battery.h"
 #include "misc.h"
 #include "settings.h"
@@ -1423,7 +1424,7 @@ void UI_DisplayRxTxLog(void)
                 else
                     strcpy(detail, "LOW");
 #else
-                strcpy(detail, gSubMenu_TXP[MIN(entry.sMeter, ARRAY_SIZE(gSubMenu_TXP) - 1u)]);
+                FW_ASSETS_STRCPY(detail, gSubMenu_TXP, MIN(entry.sMeter, ARRAY_SIZE(gSubMenu_TXP) - 1u));
 #endif
             } else
                 RXTX_LOG_FormatSMeter(entry.sMeter, detail);

@@ -44,7 +44,6 @@
 #include "driver/bk4819.h"
 #include "py32f071_ll_tim.h"
 #include "py32f071_ll_exti.h"
-#include "app/k10_aprs_af.h"
 #include "py32f071_ll_pwr.h"
 #endif
 #include "frequencies.h"
@@ -269,13 +268,6 @@ void BOARD_ADC_Init(void)
 
 void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
 {
-#ifdef ENABLE_K10
-    if (K10_AF_IsOn()) {          /* APRS sampling owns the regular group */
-        *pVoltage = K10_AF_ReadBattery();
-        *pCurrent = 0;
-        return;
-    }
-#endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     /* An overlay app may hold the ADC on PA4 (RX audio capture): the battery
      * channel back for this conversion, whoever asks for it. */

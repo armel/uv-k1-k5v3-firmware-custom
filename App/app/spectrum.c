@@ -27,6 +27,7 @@
 
 #include "driver/backlight.h"
 #include "frequencies.h"
+#include "fw_assets.h"
 #include "ui/helper.h"
 #include "ui/main.h"
 
@@ -38,7 +39,6 @@
 #include "driver/py25q16.h"
 #endif
 #ifdef ENABLE_K10
-#include "app/k10_aprs_af.h"
 #endif
 
 struct FrequencyBandInfo
@@ -352,10 +352,13 @@ static void GUI_DisplaySmallest(const char *pString, uint8_t x, uint8_t y,
 
     while ((c = *p++) && c != '\0')
     {
+        uint8_t glyph[3];
+
         c -= 0x20;
+        FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
         for (int i = 0; i < 3; ++i)
         {
-            pixels = gFont3x5[c][i];
+            pixels = glyph[i];
             for (int j = 0; j < 6; ++j)
             {
                 if (pixels & 1)
@@ -2565,9 +2568,6 @@ static void Tick()
 
 void APP_RunSpectrum()
 {
-#ifdef ENABLE_K10
-    K10_AF_Stop();
-#endif
     settings.backlightState = gEeprom.BACKLIGHT_TIME == 0 ? false : true;
 
     // TX here coz it always? set to active VFO

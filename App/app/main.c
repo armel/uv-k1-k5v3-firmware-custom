@@ -285,7 +285,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_GAME)
             if (!beep) {
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
-                APP_MenuOpen();            // overlay-apps selector
+                APP_MenuOpen(0xFFu);       // overlay-apps selector
 #else
                 APP_RunBreakout();         // resident game (no overlay support)
 #endif
@@ -1079,7 +1079,6 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 }
 
 #ifdef ENABLE_K10
-#include "app/k10_aprs.h"
 void ACTION_Update(void);
 /* ---- UV-K10 Pro stock key layout (user manual "Key Operation Instructions") ----
  * On the main screen the digits are function keys (short / long press); '#'
@@ -1131,8 +1130,11 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
         gUpdateDisplay = true;
         return;
     case KEY_2:
-        if (!longPress) {                          /* APRS history */
-            K10_APRS_ShowHistory();
+        if (!longPress) {                          /* overlay apps (APRS, SW radio, ...) */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+            APP_MenuOpen(0xFFu);
+            return;
+#endif
         } else {                                   /* dual watch on/off */
             gEeprom.DUAL_WATCH = gEeprom.DUAL_WATCH == DUAL_WATCH_OFF ? DUAL_WATCH_CHAN_A : DUAL_WATCH_OFF;
             ACTION_Update();
@@ -1195,7 +1197,7 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
         break;
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     case KEY_6:                                    /* 6 (weather / NOAA, not built): overlay apps menu */
-        APP_MenuOpen();
+        APP_MenuOpen(0xFFu);
         return;
 #endif
     default:

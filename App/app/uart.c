@@ -41,11 +41,10 @@
 #include "driver/uart.h"
 #ifdef ENABLE_K10
 #include "driver/k10_ble.h"
-#include "app/k10_stream.h"
 #include "driver/k10_dualboot.h"
 #include "app/k10_clock.h"
-#include "app/k10_aprs.h"
 #include "app/k10_proto.h"
+#include "app/k10_gps.h"
 #include "driver/si4732.h"
 #include "driver/py25q16.h"
 #endif
@@ -65,6 +64,11 @@
     #ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
         #include "driver/py25q16.h"
     #endif
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    #include "fw_assets.h"
+    #include "ui/multiboot.h"
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
@@ -857,6 +861,12 @@ bool UART_IsCommandAvailable(uint32_t Port)
         return false;
     }
 
+    /* The ring is filled by DMA (UART) or by the USB ISR (VCP) behind the
+     * compiler's back. Read its bytes only after the write position above, and
+     * never reuse values from an earlier call (this function also clears the
+     * bytes it consumed). Emits no instruction. */
+    __COMPILER_BARRIER();
+
     // Limit iterations to prevent long loops when buffer is full of non-command data
     uint16_t maxIterations = ReadBufSize + 1;
 
@@ -1061,7 +1071,7 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         *k10_ts(Port) = rd32(b + 4);
         K10_Clock_FromHost(rd32(b + 8));
         if (rd16(b + 2) >= 24 && b[12] == 1)    /* lat/lon ddmm.mmmm x 10000, 13/14 = N/S, E/W */
-            K10_APRS_SetPhonePos(rd32(b + 16), (char)b[13], rd32(b + 20), (char)b[14]);
+            K10_GPS_SetPhonePos(rd32(b + 16), (char)b[13], rd32(b + 20), (char)b[14]);
         gSerialConfigCountDown_500ms = 12;
         gVersionReplyId = 0x02BD;
         SendVersion(Port);
@@ -1095,7 +1105,6 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
             n + 12u > rd16(b + 2))
             return true;
         PY25Q16_WriteBufferPhys(addr, b + 16, n);
-        K10_APRS_FlashWritten(addr, n);
         memcpy(r + 4, b + 4, 4);
         k10_reply(Port, 0x02C6, r, 4);
         return true;
@@ -1168,7 +1177,8 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
 
     case 0x02DD: {  /* transmit the phone's AX.25 frame (u16 length, data at +8) */
         const uint16_t n = rd16(b + 4);
-        r[4] = (n + 4u <= rd16(b + 2) && K10_APRS_SendRaw(b + 8, n)) ? 0 : 1;
+        (void)n;
+        r[4] = 1;               /* no resident AFSK TX: APRS lives in the apps */
         k10_reply(Port, 0x02DE, r, 4);
         return true;
     }
@@ -1406,6 +1416,150 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+        // ---- firmware assets (fonts, menu texts) of a firmware slot -------
+        // Parallels the firmware-slot family (0x072x) on the asset zones.
+        // Data[0] = firmware slot, 0xFF = the running one; replies echo the
+        // resolved slot. The running slot is checked against this exact build
+        // (MB_ERR_MISMATCH otherwise), the others for integrity only.
+        case 0x0750: // asset info: validate the zone, return its pack header
+        {
+            if (pUART_Command->Header.Size < 1u) break;   // needs Data[0] (slot)
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            const uint8_t running = MB_GetRunningSlot();
+            uint8_t slot = pUART_Command->Data[0];
+            if (slot == 0xFFu)
+                slot = running;
+            fw_assets_header_t hdr;
+            memset(&hdr, 0, sizeof(hdr));
+            uint8_t status = MB_AssetValidate(slot, slot == running ? FW_ASSETS_BuildId() : NULL,
+                                              FW_ASSETS_PayloadSize(), &hdr);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+                uint8_t  RunningSlot;
+                uint8_t  Loaded;     // the running firmware draws with its assets
+                uint8_t  Hdr[sizeof(fw_assets_header_t)];
+                uint8_t  BuildId[FW_ASSETS_BUILD_ID_LEN];   // of the running firmware
+            } Reply;
+            Reply.Header.ID   = 0x0751;
+            Reply.Header.Size = 4 + sizeof(fw_assets_header_t) + FW_ASSETS_BUILD_ID_LEN;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            Reply.RunningSlot = running;
+            Reply.Loaded      = FW_ASSETS_IsValid();
+            memcpy(Reply.Hdr, &hdr, sizeof(hdr));
+            memcpy(Reply.BuildId, FW_ASSETS_BuildId(), FW_ASSETS_BUILD_ID_LEN);
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0752: // asset erase: wipe the 16 KiB asset zone of a slot
+        {
+            if (pUART_Command->Header.Size < 6u) break;   // needs Data[0] slot + Data[2..5] timestamp
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            uint8_t  slot = pUART_Command->Data[0];
+            uint32_t ts   = (uint32_t)pUART_Command->Data[2]
+                          | ((uint32_t)pUART_Command->Data[3] << 8)
+                          | ((uint32_t)pUART_Command->Data[4] << 16)
+                          | ((uint32_t)pUART_Command->Data[5] << 24);
+            if (slot == 0xFFu)
+                slot = MB_GetRunningSlot();
+            uint8_t status = MB_ERR_AUTH;
+            if (ts == mb_port_timestamp(Port))
+            {
+                // The running firmware stops drawing from a zone being rewritten.
+                if (slot == MB_GetRunningSlot())
+                    FW_ASSETS_Invalidate();
+                status = MB_AssetErase(slot);
+            }
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+            } Reply;
+            Reply.Header.ID   = 0x0753;
+            Reply.Header.Size = 2;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0754: // asset write: program bytes at zone+offset (zone pre-erased)
+        {
+            if (pUART_Command->Header.Size < 12u)
+                break;
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            uint8_t  slot   = pUART_Command->Data[0];
+            uint32_t offset = (uint32_t)pUART_Command->Data[2]
+                            | ((uint32_t)pUART_Command->Data[3] << 8)
+                            | ((uint32_t)pUART_Command->Data[4] << 16)
+                            | ((uint32_t)pUART_Command->Data[5] << 24);
+            uint16_t len    = (uint16_t)(pUART_Command->Data[6]
+                            | ((uint16_t)pUART_Command->Data[7] << 8));
+            uint32_t ts     = (uint32_t)pUART_Command->Data[8]
+                            | ((uint32_t)pUART_Command->Data[9] << 8)
+                            | ((uint32_t)pUART_Command->Data[10] << 16)
+                            | ((uint32_t)pUART_Command->Data[11] << 24);
+            if (slot == 0xFFu)
+                slot = MB_GetRunningSlot();
+            uint8_t status;
+            if (ts != mb_port_timestamp(Port))
+                status = MB_ERR_AUTH;
+            else if (len > pUART_Command->Header.Size - 12u)
+                status = MB_ERR_SIZE;
+            else
+                status = MB_AssetWrite(slot, offset, &pUART_Command->Data[12], len);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+            } Reply;
+            Reply.Header.ID   = 0x0755;
+            Reply.Header.Size = 2;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0756: // asset validate: check the zone; the running slot reloads it
+        {
+            if (pUART_Command->Header.Size < 1u) break;   // needs Data[0] (slot)
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            const uint8_t running = MB_GetRunningSlot();
+            uint8_t slot = pUART_Command->Data[0];
+            if (slot == 0xFFu)
+                slot = running;
+            uint8_t status;
+            if (slot == running)
+            {
+                // Redraw everything with the new fonts and texts.
+                FW_ASSETS_Init(slot);
+                status = FW_ASSETS_IsValid()
+                       ? MB_OK
+                       : MB_AssetValidate(slot, FW_ASSETS_BuildId(), FW_ASSETS_PayloadSize(), NULL);
+                gUpdateStatus  = true;
+                gUpdateDisplay = true;
+            }
+            else
+                status = MB_AssetValidate(slot, NULL, 0, NULL);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+            } Reply;
+            Reply.Header.ID   = 0x0757;
+            Reply.Header.Size = 2;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
         // ---- full external-flash dump / restore (host: UV Studio) ----------
         // Raw access by physical address, bypassing the config-bank mapping;
@@ -1582,45 +1736,6 @@ void UART_HandleCommand(uint32_t Port)
 #endif
 
 #ifdef ENABLE_K10
-        // ---- K10 APRS config: 0x07A0 write (needs the session timestamp),
-        //      0x07A2 read; both answer 0x07A1 with the stored config ----
-        case 0x07E0: // K10 audio stream to the phone (app/k10_stream.h): u8 on
-        {
-            if (Port != UART_PORT_BLE || pUART_Command->Header.Size < 1u) break;
-            struct __attribute__((packed)) {
-                Header_t Header;
-                uint8_t  Status, Samples;      /* 0 = running / stopped, 1 = module firmware, 2 = no phone */
-                uint16_t Bits;
-                uint32_t RateMilliHz;
-            } Reply = { { 0x07E1, 8 }, K10_STREAM_Set(pUART_Command->Data[0] != 0), STREAM_SAMPLES, 12, STREAM_RATE_MHZ };
-            SendReply(Port, &Reply, sizeof(Reply));
-            break;
-        }
-        case 0x07A0:
-        case 0x07A2:
-        {
-            if (pUART_Command->Header.ID == 0x07A0) {
-                if (pUART_Command->Header.Size < 4u + sizeof(k10_aprs_cfg_t)) break;
-                const uint32_t ts = (uint32_t)pUART_Command->Data[0]
-                                  | ((uint32_t)pUART_Command->Data[1] << 8)
-                                  | ((uint32_t)pUART_Command->Data[2] << 16)
-                                  | ((uint32_t)pUART_Command->Data[3] << 24);
-                if (ts != mb_port_timestamp(Port)) break;
-                memcpy(&gK10Aprs, &pUART_Command->Data[4], sizeof(k10_aprs_cfg_t));
-                K10_APRS_SaveConfig();
-            }
-            struct __attribute__((packed)) {
-                Header_t       Header;
-                k10_aprs_cfg_t Cfg;
-                uint8_t        Pad;
-            } Reply;
-            Reply.Header.ID   = 0x07A1;
-            Reply.Header.Size = sizeof(k10_aprs_cfg_t) + 1u;
-            Reply.Cfg = gK10Aprs;
-            Reply.Pad = 0;
-            SendReply(Port, &Reply, sizeof(Reply));
-            break;
-        }
         case 0x07C0: // K10 Dual-Boot: erase 4 KiB sector in 0x1A0000..0x1DFFFF
         {
             if (pUART_Command->Header.Size != 8u) break;
@@ -1802,7 +1917,7 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0732: // app slot erase: wipe the 8 KiB slot region, but the app's tagged settings (see APP_SlotErase)
+        case 0x0732: // app slot erase: Data[1] 0 preserves settings, 1 replaces the exact slot
         {
             if (pUART_Command->Header.Size < 6u) break;   // needs Data[0] slot + Data[2..5] timestamp
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -1811,8 +1926,14 @@ void UART_HandleCommand(uint32_t Port)
                           | ((uint32_t)pUART_Command->Data[3] << 8)
                           | ((uint32_t)pUART_Command->Data[4] << 16)
                           | ((uint32_t)pUART_Command->Data[5] << 24);
-            uint8_t status = (ts != mb_port_timestamp(Port))
-                           ? APP_ERR_AUTH : APP_SlotErase(slot);
+            uint8_t  flags = pUART_Command->Data[1];
+            uint8_t status;
+            if (ts != mb_port_timestamp(Port))
+                status = APP_ERR_AUTH;
+            else if (flags > 1u)
+                status = APP_ERR_SIZE;
+            else
+                status = APP_SlotErase(slot, flags == 0u);
             struct __attribute__((packed)) {
                 Header_t Header;
                 uint8_t  Slot;
@@ -1880,6 +2001,48 @@ void UART_HandleCommand(uint32_t Port)
             Reply.Slot        = slot;
             Reply.Status      = status;
             SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0760: // app slot read: bounded access within one 8 KiB slot
+        {
+            if (pUART_Command->Header.Size != 12u) break;
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            uint8_t  slot   = pUART_Command->Data[0];
+            uint32_t offset = (uint32_t)pUART_Command->Data[2]
+                            | ((uint32_t)pUART_Command->Data[3] << 8)
+                            | ((uint32_t)pUART_Command->Data[4] << 16)
+                            | ((uint32_t)pUART_Command->Data[5] << 24);
+            uint16_t len    = (uint16_t)(pUART_Command->Data[6]
+                            | ((uint16_t)pUART_Command->Data[7] << 8));
+            uint32_t ts     = (uint32_t)pUART_Command->Data[8]
+                            | ((uint32_t)pUART_Command->Data[9] << 8)
+                            | ((uint32_t)pUART_Command->Data[10] << 16)
+                            | ((uint32_t)pUART_Command->Data[11] << 24);
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot;
+                uint8_t  Status;
+                uint16_t Size;
+                uint32_t Offset;
+                uint8_t  Data[APP_SLOT_READ_MAX];
+            } Reply;
+            _Static_assert(sizeof(Reply) <= MAX_REPLY_SIZE,
+                           "app slot read reply exceeds the serial limit");
+            uint8_t status;
+            if (ts != mb_port_timestamp(Port))
+                status = APP_ERR_AUTH;
+            else if (!len || len > sizeof(Reply.Data))
+                status = APP_ERR_SIZE;
+            else
+                status = APP_SlotRead(slot, offset, Reply.Data, len);
+            Reply.Header.ID   = 0x0761;
+            Reply.Header.Size = 8u + ((status == APP_OK) ? len : 0u);
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            Reply.Size        = (status == APP_OK) ? len : 0u;
+            Reply.Offset      = offset;
+            SendReply(Port, &Reply, sizeof(Reply.Header) + Reply.Header.Size);
             break;
         }
 #endif

@@ -51,12 +51,10 @@
 #include "board.h"
 #ifdef ENABLE_K10
 #include "app/k10_gps.h"
-#include "app/k10_aprs.h"
 #include "app/k10_clock.h"
 #include "app/k10_proto.h"
 int16_t gK10VfoRssi[2] = { -200, -200 };
 #include "driver/k10_ble.h"
-#include "app/k10_stream.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     // #include "bsp/dp32g030/pwmplus.h"
@@ -1915,7 +1913,6 @@ void APP_TimeSlice10ms(void)
     BOARD_K10_PowerPoll10ms();
     K10_GPS_Service10ms();
 
-    K10_APRS_Service10ms();
 
     /* dual watch: remember the level of whichever channel is being listened to
      * (stock shows "A-128 B-130" on the centre line while idle) */
@@ -2036,7 +2033,6 @@ void APP_TimeSlice10ms(void)
 #endif
 #ifdef ENABLE_K10
     K10_BLE_Service10ms();
-    K10_STREAM_Service10ms();
     if (UART_IsCommandAvailable(UART_PORT_BLE))
         UART_HandleCommand(UART_PORT_BLE);
 #endif
@@ -2203,7 +2199,6 @@ void APP_TimeSlice500ms(void)
 {
     gNextTimeslice_500ms = false;
 #ifdef ENABLE_K10
-    K10_APRS_Tick500ms();
     K10_Clock_Tick500ms();
     K10_PROTO_Tick500ms();
 #endif
@@ -2599,14 +2594,6 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     }
     /* stock APRS popup: up/down browse, other keys close it */
     if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {
-        gUpdateDisplay = true;
-        return;
-    }
-    if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_CmntEditKey(Key, bKeyPressed, bKeyHeld)) {
-        gUpdateDisplay = true;
-        return;
-    }
-    if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_PopupKey(Key, bKeyPressed, bKeyHeld)) {
         gUpdateDisplay = true;
         return;
     }

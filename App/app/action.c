@@ -36,7 +36,6 @@
 #include "app/spectrum.h"
 #endif
 #ifdef ENABLE_K10
-#include "app/k10_aprs.h"
 #include "app/k10_gps.h"
 #endif
 #include "audio.h"
@@ -149,8 +148,6 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_K10
     [ACTION_OPT_GPS] = &ACTION_Gps,
     [ACTION_OPT_BLE] = &ACTION_Ble,
-    [ACTION_OPT_APRS_POS] = &ACTION_AprsPos,
-    [ACTION_OPT_APRS_HIS] = &ACTION_AprsHis,
 #endif
 };
 
@@ -165,8 +162,6 @@ static_assert(ACTION_OPT_TONECALL == 24);
 static_assert(ACTION_OPT_SPECTRUM == 25);
 static_assert(ACTION_OPT_GPS == 26);
 static_assert(ACTION_OPT_BLE == 27);
-static_assert(ACTION_OPT_APRS_POS == 28);
-static_assert(ACTION_OPT_APRS_HIS == 29);
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -612,16 +607,6 @@ void ACTION_Ble(void)
     gSetting_k10_ble = !gSetting_k10_ble;
     SETTINGS_SaveSettings();
     gUpdateStatus = true;
-}
-
-void ACTION_AprsPos(void)
-{
-    K10_APRS_Trigger();
-}
-
-void ACTION_AprsHis(void)
-{
-    K10_APRS_ShowHistory();
 }
 
 void ACTION_K10Side3(bool bLongPress)

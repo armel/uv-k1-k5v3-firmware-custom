@@ -33,7 +33,6 @@
 #include "frequencies.h"
 #include "functions.h"
 #ifdef ENABLE_K10
-#include "app/k10_aprs.h"
 #endif
 #include "helper/battery.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -177,17 +176,6 @@ void FUNCTION_Transmit()
 
     if (gCurrentVfo->DTMF_PTT_ID_TX_MODE == PTT_ID_APOLLO)
         BK4819_PlaySingleTone(2525, 250, 0, gEeprom.DTMF_SIDE_TONE);
-
-#ifdef ENABLE_K10
-    if (gK10AprsTxActive
-#ifdef ENABLE_TX1750
-        && !gTx1750Active
-#endif
-        ) {
-        K10_APRS_RunTx();          /* AFSK beacon, ~1 s, then ends the TX */
-        return;
-    }
-#endif
 
 #ifdef ENABLE_TX1750
     if (gTx1750Active) {

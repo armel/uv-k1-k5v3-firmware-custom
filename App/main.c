@@ -21,7 +21,6 @@
 #include "audio.h"
 #include "board.h"
 #ifdef ENABLE_K10
-#include "app/k10_aprs.h"
 #include "app/k10_clock.h"
 #include "driver/k10_dualboot.h"
 #include "driver/keyboard.h"
@@ -60,6 +59,13 @@
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     #include "driver/mb_flash.h"
     #include "ui/multiboot.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    #include "fw_assets.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    #include "apps/app_menu.h"
+    #include "apps/app_overlay.h"
 #endif
 #ifdef ENABLE_UART
     #include "driver/uart.h"
@@ -100,6 +106,13 @@ void Main(void)
      * Calibration stays shared regardless of the selected bank. */
     PY25Q16_SetBankBase(MB_BankBase(MB_BootResolveState()));
 #endif
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    /* Fonts and menu texts come from the asset zone of the running slot.
+     * Screens drawn before this point (multiboot backup / state error) are
+     * blank: the assets of a freshly flashed firmware are written by UV Studio
+     * once it runs. */
+    FW_ASSETS_Init(MB_GetRunningSlot());
+#endif
 
     boot_counter_10ms = 250;   // 2.5 sec
 
@@ -137,7 +150,6 @@ void Main(void)
 
     SETTINGS_LoadCalibration();
 #ifdef ENABLE_K10
-    K10_APRS_Init();
     K10_Clock_Init();
 #endif
 
@@ -168,6 +180,15 @@ void Main(void)
 #endif
 
     BOOT_Mode_t  BootMode = BOOT_GetMode();
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    /* Settle a run cut by switching the radio off inside an app now, before a
+     * boot mode or the multiboot selector: its config is committed, and the
+     * app starts again at the end of the boot, unless a key or PTT is held
+     * (EXIT, or a boot mode). */
+    const bool    AppKeyHeld    = KEYBOARD_Poll() != KEY_INVALID || GPIO_IsPttPressed();
+    const uint8_t AppResumeSlot = APP_ResumeOverlay();
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     /* Run before the welcome screen and the normal application UI. EXIT from
@@ -361,7 +382,25 @@ void Main(void)
                 break;
         }
     #endif
-        
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    // Back into the overlay app the radio was switched off in. Not on a new
+    // firmware whose assets are not written yet: UV Studio, which writes them
+    // right after the flash, waits for the main loop to answer it, and the
+    // app would draw blank text.
+    if (AppResumeSlot < APP_SLOT_COUNT && !AppKeyHeld && !gReducedService
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+        && FW_ASSETS_IsValid()
+#endif
+       )
+    {
+        // From the Apps menu, as if launched there: its EXIT comes back to it
+        APP_MenuOpen(AppResumeSlot);
+        gUpdateStatus  = true;
+        gUpdateDisplay = true;
+    }
+#endif
+
     while (true) {
         APP_Update();
 

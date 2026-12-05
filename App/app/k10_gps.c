@@ -303,3 +303,37 @@ void K10_GPS_Page(void)
 
     apply(gSetting_k10_gps);         /* back to the saved setting */
 }
+
+/* ------------------------------------------------ position for the apps */
+static bool    gPhoneValid;
+static int32_t gPhoneLat, gPhoneLon;     /* microdegrees */
+
+static int32_t ddmm_to_ude(uint32_t v)   /* ddmm.mmmm x 10000 -> microdegrees */
+{
+    return (int32_t)((v / 1000000u) * 1000000u + (v % 1000000u) * 10u / 6u);
+}
+
+void K10_GPS_SetPhonePos(uint32_t lat, char ns, uint32_t lon, char ew)
+{
+    if (lat > 90000000u || lon > 180000000u)
+        return;
+    gPhoneLat = ddmm_to_ude(lat);
+    gPhoneLon = ddmm_to_ude(lon);
+    if (ns == 'S') gPhoneLat = -gPhoneLat;
+    if (ew == 'W') gPhoneLon = -gPhoneLon;
+    gPhoneValid = true;
+}
+
+bool K10_GPS_AppPos(int32_t *lat_cas, int32_t *lon_cas)
+{
+    int32_t la, lo;
+    if (!K10_GPS_Pos(&la, &lo)) {
+        if (!gPhoneValid)
+            return false;
+        la = gPhoneLat;
+        lo = gPhoneLon;
+    }
+    *lat_cas = la / 25 * 9 + (la % 25) * 9 / 25;   /* x 0.36 without overflow */
+    *lon_cas = lo / 25 * 9 + (lo % 25) * 9 / 25;
+    return true;
+}

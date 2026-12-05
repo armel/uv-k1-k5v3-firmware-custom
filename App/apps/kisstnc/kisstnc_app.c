@@ -116,7 +116,7 @@ static inline volatile uint32_t *hw(uint32_t a){
 
 /* ---- AX.25 / KISS ---- */
 #define FRAME_MAX   330u   /* 10 addresses + control + PID + 256 info + FCS */
-#define FRAME_MIN   18u
+#define FRAME_MIN   17u    /* 2 addresses + control + FCS; U/S frames have no PID */
 #define FCS_GOOD    0xF0B8u
 #define RXQ         2u     /* received frames waiting for the next slot */
 #define FEND        0xC0u
@@ -563,6 +563,7 @@ static void house(bool bz){
         else if(key==APP_KEY_1){ g.spk^=1u; A->audio_path(g.spk); }
         else if(key==APP_KEY_2) sendTest();
         else if(key==APP_KEY_3) g.rxOnly=!g.rxOnly;
+        A->cfg_save(&g.spk,1);   /* staged after each key: kept across a switch-off */
     }
     g.prevKey=key;
     if(g.quit) return;
@@ -653,5 +654,4 @@ void app_main(const app_api_t *api){
     DAC_CR=savedDac; DAC_DHR12R1=savedDhr; RCC_APBENR1=savedRcc; GPIOA_MODER=savedModer;
     api->set_af(APP_AF_MUTE);
     api->audio_path(false);
-    api->cfg_save(&g.spk,1);
 }
