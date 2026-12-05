@@ -14,6 +14,9 @@
  *     limitations under the License.
  */
 
+#ifdef ENABLE_K10
+#include "driver/k10_ble.h"
+#endif
 #include "scheduler.h"
 #include "app/chFrScanner.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -61,6 +64,7 @@ void SysTick_Handler(void)
 
 #ifdef ENABLE_K10
     BOARD_K10_PowerTick10ms();
+    K10_BLE_Isr10ms();
 #endif
     
     gNextTimeslice = true;

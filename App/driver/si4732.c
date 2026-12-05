@@ -50,15 +50,12 @@ static bool si_cmd(const uint8_t *cmd, uint8_t n)
     return true;
 }
 
-bool gSiNoIrq;   /* debug (serial 0x07B6): block interrupts while reading a response */
 static bool si_resp(uint8_t *buf, uint8_t n)
 {
-    if (gSiNoIrq) __disable_irq();
     I2C_Start();
     I2C_Write(SI_R);
     I2C_ReadBuffer(buf, n);   /* returns the byte count, no error path */
     I2C_Stop();
-    if (gSiNoIrq) __enable_irq();
     return true;
 }
 

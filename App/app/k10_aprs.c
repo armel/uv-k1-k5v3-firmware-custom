@@ -14,6 +14,7 @@
 #include <string.h>
 #include "app/k10_aprs.h"
 #include "app/k10_aprs_af.h"
+#include "app/k10_stream.h"
 #include "app/k10_aprs_rx.h"
 #include "app/k10_gps.h"
 #include "app/k10_clock.h"
@@ -695,14 +696,21 @@ void K10_APRS_RunTx(void)
 void K10_APRS_Service10ms(void)
 {
     /* stock: demodulate only while squelch is open (here: main screen RX) */
-    const bool rx = (gCurrentFunction == FUNCTION_RECEIVE) && gScreenToDisplay == DISPLAY_MAIN &&
-                    !gK10AprsTxActive;
+    /* audio for the phone: on every screen, and with the squelch held open */
+    const bool rx = ((gCurrentFunction == FUNCTION_RECEIVE && (gScreenToDisplay == DISPLAY_MAIN || K10_STREAM_On())) ||
+                     (gCurrentFunction == FUNCTION_MONITOR && K10_STREAM_On())) && !gK10AprsTxActive;
     if (rx) K10_AF_Start(); else K10_AF_Stop();
     K10_AF_Poll();
 
+    /* The log goes to flash, and that throws away the audio still waiting for the
+     * phone, the end of this very packet: let it go out first (300 ms) */
+    static uint8_t wait;
     const uint16_t n = ARX_Pending();
+    if (n && K10_STREAM_On() && ++wait < 30u)
+        return;
+    wait = 0;
     if (n) {
-        if (n > 2) rx_frame(ARX_Frame(), (uint16_t)(n - 2));   /* drop the FCS */
+        rx_frame(ARX_Frame(), (uint16_t)(n - 2));   /* drop the FCS */
         ARX_Release();
     }
 

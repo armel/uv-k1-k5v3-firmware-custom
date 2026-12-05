@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "app/k10_stream.h"
 #include "driver/k10_dualboot.h"
 #include "driver/py25q16.h"
 #include "driver/backlight.h"
@@ -406,6 +407,7 @@ static bool k10_exec_slot_reflash(uint8_t slot, const char *line1, const char *l
     uint32_t imageSize = 0u;
     if (base == 0u || K10_DualBoot_ValidateSlot(slot, &imageSize, NULL) != 0u)
         return false;
+    K10_STREAM_Set(false);
 
     /* Show clear on-screen prompt before taking internal flash offline */
     UI_StatusClear();

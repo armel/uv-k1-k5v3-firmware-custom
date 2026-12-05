@@ -78,6 +78,7 @@ enable_feature(ENABLE_K10
     app/k10_clock.c
     app/k10_proto.c
     app/k10_aprs_af.c
+    app/k10_stream.c
     app/k10_aprs_rx.c
 )
 enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:

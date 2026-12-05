@@ -17,6 +17,9 @@
 #include <string.h>
 
 #include "driver/py25q16.h"
+#ifdef ENABLE_K10
+#include "app/k10_stream.h"
+#endif
 #include "driver/gpio.h"
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_system.h"
@@ -374,6 +377,10 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
     //    gDebug++;
     //#endif
 
+#ifdef ENABLE_K10
+    K10_STREAM_Pause();     /* audio frames for the phone live in SectorCache */
+#endif
+
     uint32_t SecIndex = Address / SECTOR_SIZE;
     uint32_t SecAddr = SecIndex * SECTOR_SIZE;
     uint32_t SecOffset = Address % SECTOR_SIZE;
@@ -449,6 +456,9 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
 
     // CRITICAL FIX #3: Ensure all writes complete before function returns
     WaitWIP();
+#ifdef ENABLE_K10
+    K10_STREAM_Resume();
+#endif
 }
 
 #ifdef ENABLE_K10

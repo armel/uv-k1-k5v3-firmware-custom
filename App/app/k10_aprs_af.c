@@ -9,6 +9,7 @@
 
 #include "app/k10_aprs_af.h"
 #include "app/k10_aprs_rx.h"
+#include "app/k10_stream.h"
 #include "board.h"
 #include "py32f071_ll_adc.h"
 #include "py32f071_ll_bus.h"
@@ -32,10 +33,12 @@ void DMA1_Channel1_IRQHandler(void)
     if (LL_DMA_IsActiveFlag_HT1(DMA1)) {
         LL_DMA_ClearFlag_HT1(DMA1);
         ARX_Block(af_buf, AF_N);
+        K10_STREAM_Block(af_buf, 0);
     }
     if (LL_DMA_IsActiveFlag_TC1(DMA1)) {
         LL_DMA_ClearFlag_TC1(DMA1);
         ARX_Block(af_buf + AF_N, AF_N);
+        K10_STREAM_Block(af_buf, AF_N);
     }
 }
 
@@ -79,6 +82,7 @@ void K10_AF_Start(void)
     LL_TIM_SetTriggerOutput(AF_TIM, LL_TIM_TRGO_UPDATE);
     LL_TIM_GenerateEvent_UPDATE(AF_TIM);
     ARX_Reset();
+    K10_STREAM_Gap();
     LL_ADC_REG_StartConversionExtTrig(ADC1, LL_ADC_REG_TRIG_EXT_RISING);
     LL_TIM_EnableCounter(AF_TIM);
     af_last_left = 0xFFFFu;
@@ -129,6 +133,15 @@ void K10_AF_Poll(void)
  * then back to channel 9 / TIM3 / DMA (K1 r63 AF_ReadBattery). */
 uint16_t K10_AF_ReadBattery(void)
 {
+    /* every reading stops the sample clock for some 20 us: seldom while the audio
+     * goes to the phone (SSTV) */
+    static uint16_t v;
+    static uint8_t  skip;
+    if (K10_STREAM_On() && v && skip) {
+        skip--;
+        return v;
+    }
+    skip = 40;
     __disable_irq();
     LL_TIM_DisableCounter(AF_TIM);
     __enable_irq();
@@ -141,7 +154,7 @@ uint16_t K10_AF_ReadBattery(void)
     LL_ADC_REG_StartConversionSWStart(ADC1);
     for (uint16_t n = 0; !LL_ADC_IsActiveFlag_EOS(ADC1) && n < 2000u; n++)
         ;
-    const uint16_t v = LL_ADC_REG_ReadConversionData12(ADC1);
+    v = LL_ADC_REG_ReadConversionData12(ADC1);
     LL_ADC_REG_SetSequencerRanks(ADC1, LL_ADC_REG_RANK_1, LL_ADC_CHANNEL_9);
     LL_ADC_REG_SetTriggerSource(ADC1, LL_ADC_REG_TRIG_EXT_TIM3_TRGO);
     LL_ADC_REG_SetDMATransfer(ADC1, LL_ADC_REG_DMA_TRANSFER_UNLIMITED);

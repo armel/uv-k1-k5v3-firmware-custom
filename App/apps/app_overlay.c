@@ -18,6 +18,7 @@
 #ifdef ENABLE_K10
 #include "driver/si4732.h"
 #include "app/k10_proto.h"
+#include "app/k10_stream.h"
 #endif
 #include "apps/app_config_proxy.h"
 
@@ -1396,6 +1397,9 @@ static uint8_t app_launch(uint8_t slot)
      * VMA it was linked for. The overlay VMA varies with the firmware's RAM
      * layout (per preset/features), so the app records its link VMA and we
      * refuse a mismatch cleanly instead of jumping into misaddressed code. */
+#ifdef ENABLE_K10
+    K10_STREAM_Set(false);          /* its frames are where the app goes */
+#endif
     uint8_t *ws = PY25Q16_OverlayBuffer();
     if (h.link_vma != (uint32_t)ws)
         return APP_ERR_VMA;

@@ -56,6 +56,7 @@
 #include "app/k10_proto.h"
 int16_t gK10VfoRssi[2] = { -200, -200 };
 #include "driver/k10_ble.h"
+#include "app/k10_stream.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     // #include "bsp/dp32g030/pwmplus.h"
@@ -2035,6 +2036,7 @@ void APP_TimeSlice10ms(void)
 #endif
 #ifdef ENABLE_K10
     K10_BLE_Service10ms();
+    K10_STREAM_Service10ms();
     if (UART_IsCommandAvailable(UART_PORT_BLE))
         UART_HandleCommand(UART_PORT_BLE);
 #endif

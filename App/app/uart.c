@@ -41,6 +41,7 @@
 #include "driver/uart.h"
 #ifdef ENABLE_K10
 #include "driver/k10_ble.h"
+#include "app/k10_stream.h"
 #include "driver/k10_dualboot.h"
 #include "app/k10_clock.h"
 #include "app/k10_aprs.h"
@@ -229,7 +230,7 @@ typedef union
         return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
                id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
                id == 0x07A0u || id == 0x07A2u ||
-               (id >= 0x07C0u && id <= 0x07D5u);
+               (id >= 0x07C0u && id <= 0x07E0u);
     }
 #endif
 
@@ -1583,52 +1584,16 @@ void UART_HandleCommand(uint32_t Port)
 #ifdef ENABLE_K10
         // ---- K10 APRS config: 0x07A0 write (needs the session timestamp),
         //      0x07A2 read; both answer 0x07A1 with the stored config ----
-        case 0x07B4:
+        case 0x07E0: // K10 audio stream to the phone (app/k10_stream.h): u8 on
         {
-            extern uint8_t gK10BleRaw[128];
-            struct { Header_t h; uint8_t d[128]; } r;
-            r.h.ID = 0x07B5;
-            r.h.Size = sizeof(r.d);
-            memcpy(r.d, gK10BleRaw, sizeof(r.d));
-            SendReply(Port, &r, sizeof(r));
-            break;
-        }
-        case 0x07B6:    /* debug: raw Si4732 command. Data: n, rn, cts_10ms, flags
-                         * (bit0 = no IRQ while reading), i2c_us (0 = keep), cmd[n] ->
-                         * 0x07B7: ok, GPIOB IDR bits 8/9, pad, resp[16] */
-        {
-            extern uint8_t gI2cDelayUs;
-            extern bool gSiNoIrq;
-            const uint8_t n = pUART_Command->Data[0], rn = pUART_Command->Data[1];
-            if (n == 0 || n > 16 || rn > 16) break;
-            struct __attribute__((packed)) { Header_t h; uint8_t ok, idr, st, r[16]; } R;
-            memset(&R, 0, sizeof(R));
-            R.h.ID = 0x07B7; R.h.Size = 3u + 16u;
-            R.idr = (uint8_t)((GPIOB->IDR >> 8) & 3u);
-            gSiNoIrq = pUART_Command->Data[3] & 1u;
-            {   /* bit1/2: PB8/PB9 speed low / very high; bit3/4: SDA pull-up on / off */
-                const uint8_t f = pUART_Command->Data[3];
-                if (f & 2u) LL_GPIO_SetPinSpeed(GPIOB, LL_GPIO_PIN_9 | LL_GPIO_PIN_8, LL_GPIO_SPEED_FREQ_LOW);
-                if (f & 4u) LL_GPIO_SetPinSpeed(GPIOB, LL_GPIO_PIN_9 | LL_GPIO_PIN_8, LL_GPIO_SPEED_FREQ_VERY_HIGH);
-                if (f & 8u) LL_GPIO_SetPinPull(GPIOB, LL_GPIO_PIN_9, LL_GPIO_PULL_UP);
-                if (f & 16u) LL_GPIO_SetPinPull(GPIOB, LL_GPIO_PIN_9, LL_GPIO_PULL_NO);
-            }
-            if (pUART_Command->Data[4]) gI2cDelayUs = pUART_Command->Data[4];
-            R.ok = SI4732_Io(&pUART_Command->Data[5], n, R.r, rn, pUART_Command->Data[2] * 10u);
-            gSiNoIrq = false;
-            SendReply(Port, &R, sizeof(R));
-            break;
-        }
-        case 0x07B2:
-            K10_BLE_SetBrr((uint16_t)(pUART_Command->Buffer[4] | (pUART_Command->Buffer[5] << 8)));
-            /* fall through: reply with the diagnostics */
-        case 0x07B0:
-        {
-            struct { Header_t h; uint32_t d[18]; } r;
-            r.h.ID = 0x07B1;
-            r.h.Size = sizeof(r.d);
-            K10_BLE_Diag(r.d);
-            SendReply(Port, &r, sizeof(r));
+            if (Port != UART_PORT_BLE || pUART_Command->Header.Size < 1u) break;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Status, Samples;      /* 0 = running / stopped, 1 = module firmware, 2 = no phone */
+                uint16_t Bits;
+                uint32_t RateMilliHz;
+            } Reply = { { 0x07E1, 8 }, K10_STREAM_Set(pUART_Command->Data[0] != 0), STREAM_SAMPLES, 12, STREAM_RATE_MHZ };
+            SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
         case 0x07A0:

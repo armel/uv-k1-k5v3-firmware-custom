@@ -106,14 +106,6 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
     uint32_t tx_f;
     if (tx_hz != 0u) {
         tx_f = tx_hz / 10u;
-    } else if (flags & 0x04u) {
-        /* keep_offset: preserve existing offset direction & magnitude */
-        if (v->TX_OFFSET_FREQUENCY_DIRECTION == TX_OFFSET_FREQUENCY_DIRECTION_ADD)
-            tx_f = rx_f + v->TX_OFFSET_FREQUENCY;
-        else if (v->TX_OFFSET_FREQUENCY_DIRECTION == TX_OFFSET_FREQUENCY_DIRECTION_SUB && rx_f > v->TX_OFFSET_FREQUENCY)
-            tx_f = rx_f - v->TX_OFFSET_FREQUENCY;
-        else
-            tx_f = rx_f;
     } else {
         tx_f = rx_f;
     }
@@ -164,9 +156,12 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
         mode_changed = true;
     }
 
-    if (flags & 0x02u) {
-        SETTINGS_SaveVfoIndices();
-        SETTINGS_SaveChannel(v->CHANNEL_SAVE, vfo, v, 1);
+    /* bits 7..4: squelch level + 1 until the next reload (0x07D2), RAM only. A
+     * satellite fades in and out: with the squelch closed there is no audio */
+    if (flags >> 4 && gEeprom.SQUELCH_LEVEL != (flags >> 4) - 1u) {
+        gEeprom.SQUELCH_LEVEL = (uint8_t)((flags >> 4) - 1u);
+        gEeprom.RX_VFO = vfo;
+        mode_changed = true;
     }
 
     if (band_changed || mode_changed) {
@@ -174,8 +169,12 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
         RADIO_SelectVfos();
         RADIO_SetupRegisters(false);
     } else if (vfo == gEeprom.RX_VFO) {
-        /* Fast zero-pop in-band retune for smooth satellite Doppler tracking */
+        /* In-band: the chip takes the frequency on a rising edge of the VCO
+         * calibration bit; the receive chain stays on, no gap (K1 r57, docs/44) */
         BK4819_SetFrequency(rx_f);
+        const uint16_t r30 = BK4819_ReadRegister(BK4819_REG_30);
+        BK4819_WriteRegister(BK4819_REG_30, r30 & ~BK4819_REG_30_ENABLE_VCO_CALIB);
+        BK4819_WriteRegister(BK4819_REG_30, r30);
     }
 
     gUpdateStatus  = true;

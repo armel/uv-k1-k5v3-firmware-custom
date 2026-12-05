@@ -317,7 +317,7 @@ void UI_DisplayWelcome(void)
 
 #ifdef ENABLE_FEAT_F4HWN
 #ifdef ENABLE_K10
-        static const char kCapsule[] = "K10 Edition M45";
+        static const char kCapsule[] = "K10 Edition M50";
 #else
         const char *const kCapsule = DisplayVersion;
 #endif

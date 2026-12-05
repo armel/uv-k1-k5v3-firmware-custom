@@ -35,8 +35,7 @@
 #ifdef ENABLE_K10
 /* K10: the bus also carries the Si4732 (t_LOW >= 1.3 us); stock clocks it at
  * ~5 us per phase (0x801927c), the 1 us of the K1's BK1080 is too fast. */
-uint8_t gI2cDelayUs = 5;      /* debug-tunable (serial 0x07B6) */
-#define I2C_DLY() SYSTICK_DelayUs(gI2cDelayUs)
+#define I2C_DLY() SYSTICK_DelayUs(5)
 #else
 #define I2C_DLY() SYSTICK_DelayUs(1)
 #endif

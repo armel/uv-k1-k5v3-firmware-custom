@@ -23,8 +23,8 @@ bool K10_PROTO_CalTxActive(void);
 void K10_PROTO_PaHook(void);      /* radio.c, after BK4819_SetupPowerAmplifier */
 void K10_PROTO_Tick500ms(void);
 
-/* Real-time RAM-only single-VFO tune (0x07D0): zero flash wear unless
- * flags bit1 (save_flash) is set. Supports simplex or cross-band RX/TX and
+/* Real-time RAM-only single-VFO tune (0x07D0), no flash wear. flags: bit 0 no
+ * reply, bits 7..4 squelch level + 1 (0 = keep). Simplex or cross-band RX/TX and
  * independent CTCSS tones (0.1 Hz units; 0 = off, 0xFFFF = keep).
  * Returns 0 on success, 1 if busy transmitting, 2 if frequency invalid. */
 uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
