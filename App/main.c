@@ -22,7 +22,6 @@
 #include "board.h"
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
-#include "driver/k10_dualboot.h"
 #include "driver/keyboard.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -164,20 +163,6 @@ void Main(void)
         BOARD_ADC_GetBatteryInfo(&gBatteryVoltages[i], &gBatteryCurrent);
 
     BATTERY_GetReadings(false);
-
-#ifdef ENABLE_K10
-    {
-        bool ptt0 = GPIO_IsPttPressed();
-        KEY_Code_t k0 = KEYBOARD_Poll();
-        SYSTEM_DelayMs(20);
-        bool ptt1 = GPIO_IsPttPressed();
-        KEY_Code_t k1 = KEYBOARD_Poll();
-        if (!ptt0 && !ptt1 && k0 == KEY_MENU && k1 == KEY_MENU)
-        {
-            K10_DualBoot_BootMenu();
-        }
-    }
-#endif
 
     BOOT_Mode_t  BootMode = BOOT_GetMode();
 

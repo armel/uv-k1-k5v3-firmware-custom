@@ -43,8 +43,14 @@
 #define MB_INT_APP_BASE     0x08002000u
 #define MB_INT_APP_SIZE     0x0001E000u   /* 120 KiB */
 #else
+#ifdef ENABLE_K10
+/* UV-K10 Pro: the bootloader is 8 KiB, the application 120 KiB. */
+#define MB_INT_APP_BASE     0x08002000u
+#define MB_INT_APP_SIZE     0x0001E000u   /* 120 KiB */
+#else
 #define MB_INT_APP_BASE     0x08002800u
 #define MB_INT_APP_SIZE     0x0001D800u   /* 118 KiB */
+#endif
 #endif
 
 /* External SPI flash slot layout.
@@ -56,6 +62,25 @@
 #define MB_SLOT_IMG_OFFSET  0x00001000u   /* image starts after header sector */
 #define MB_SLOT0_EXT_BASE   0x00020000u   /* slot 0 (backup) header base  */
 #define MB_SLOT_COUNT       5u            /* slot 0 backup + slots 1..4   */
+#ifdef ENABLE_K10
+/* UV-K10 Pro external flash: the stock firmware keeps 0x000000-0x02FFFF
+ * (settings, calibration at 0x020000, APRS logs), 0x050000-0x0AFFFF (incl. the
+ * Si4732 SSB patch at 0x0A0000) and 0x1FF000 (device info). Everything F4HWN
+ * lives in the free 0x030000-0x04FFFF and 0x0B0000-0x1FEFFF:
+ *   0x030000  slot 0 firmware (BACKUP, 128 KiB)
+ *   0x0B0000  bank 1 config (64 KiB)
+ *   0x0C0000  bank 0 config (logical 0x000000)           ] per-bank
+ *   0x0D0000  calibration mirror / logo / RX-TX log       ] shared (logical 0x010000)
+ *   0x0E0000  K10 data (time zone, Si4732 REFCLK, ...)
+ *   0x0F0000  bank 2 config (64 KiB)
+ *   0x100000  multiboot state A / B (4 KiB each)
+ *   0x102000  slot 1..4 firmware (128 KiB each)
+ *   0x182000  bank 3, 0x192000 bank 4 config (64 KiB each)
+ *   0x1A2000  overlay apps, 46 x 8 KiB, up to 0x1FDFFF */
+#define MB_SLOT_BASE(s)     ((s) == 0u ? 0x00030000u : 0x00102000u + ((uint32_t)(s) - 1u) * MB_SLOT_STRIDE)
+#else
+#define MB_SLOT_BASE(s)     (MB_SLOT0_EXT_BASE + (uint32_t)(s) * MB_SLOT_STRIDE)
+#endif
 #define MB_SLOT_BACKUP      0u            /* slot 0 = firmware base backup */
 
 /* Slot header (stored at the slot base, first 4 KiB sector). 64 bytes. */
@@ -195,6 +220,9 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 #define MB_BANK_COUNT           MB_SLOT_COUNT   /* selectable config banks (0..4)   */
 #define MB_BANK_SIZE            0x00010000u     /* 64 KiB per config bank           */
 #define MB_BANK1_EXT_BASE       0x000C0000u     /* banks 1..4, right after slot 4   */
+#ifdef ENABLE_K10
+#define MB_K10_BANK0_BASE       0x000C0000u     /* bank 0 = the K10 config window   */
+#endif
 #define MB_STATE_A_BASE         0x00100000u     /* redundant marker sector A        */
 #define MB_STATE_B_BASE         0x00101000u     /* redundant marker sector B        */
 

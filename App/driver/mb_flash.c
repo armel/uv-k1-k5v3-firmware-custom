@@ -37,15 +37,26 @@
 
 /* LCD control pins used only for RAM-resident progress updates. */
 #define MB_LCD_CS_PIN   (1u << 2)  /* PB2 */
+#ifdef ENABLE_K10
+#define MB_LCD_A0_PIN   (1u << 2)  /* PF2 (K10: PA6 is the audio amplifier) */
+#define MB_LCD_A0_PORT  GPIOF
+#else
 #define MB_LCD_A0_PIN   (1u << 6)  /* PA6 */
+#define MB_LCD_A0_PORT  GPIOA
+#endif
 
 /* Rounded progress gauge geometry, matching ScanProgress_DrawGaugeLine(). */
 #define MB_PROGRESS_COLS        118u
 #define MB_PROGRESS_FIRST_COL     5u
 #define MB_PROGRESS_FILLED      0x2Du
 
+#ifdef ENABLE_K10   /* 480 pages: the bar runs 2 columns past the gauge, still on screen */
+_Static_assert(MB_INT_APP_SIZE <= MB_FLASH_PAGE * (128u - MB_PROGRESS_FIRST_COL) * 4u,
+               "restore progress must stay on the LCD line");
+#else
 _Static_assert(MB_INT_APP_SIZE == MB_FLASH_PAGE * MB_PROGRESS_COLS * 4u,
                "restore progress must advance one column every four pages");
+#endif
 
 /* Number of erase/program retries per page before giving up (and resetting
  * anyway - the region is already erased, so USB recovery is the only option). */
@@ -184,14 +195,14 @@ __attribute__((always_inline)) static inline bool mb_ram_progress_blit(const uin
 {
     uint32_t ok = 1u;
     GPIOB->BRR = MB_LCD_CS_PIN;
-    GPIOA->BRR = MB_LCD_A0_PIN;       /* command */
+    MB_LCD_A0_PORT->BRR = MB_LCD_A0_PIN;       /* command */
 
     if (!mb_ram_lcd_spi(0xB7u) ||     /* LCD page 7 */
         !mb_ram_lcd_spi(0x10u) ||     /* column high nibble */
         !mb_ram_lcd_spi(0x04u))       /* visible RAM starts at column 4 */
         ok = 0u;
 
-    GPIOA->BSRR = MB_LCD_A0_PIN;      /* data */
+    MB_LCD_A0_PORT->BSRR = MB_LCD_A0_PIN;      /* data */
     if (ok)
         for (uint32_t i = 0; i < 128u; i++)
             if (!mb_ram_lcd_spi(line[i]))
@@ -213,7 +224,7 @@ __attribute__((always_inline)) static inline void mb_ram_lcd_clear(void)
     for (uint8_t page = 0; page < 8u; page++)
     {
         GPIOB->BRR = MB_LCD_CS_PIN;
-        GPIOA->BRR = MB_LCD_A0_PIN;             /* command */
+        MB_LCD_A0_PORT->BRR = MB_LCD_A0_PIN;             /* command */
         if (!mb_ram_lcd_spi((uint8_t)(0xB0u | page)) ||  /* set page 0..7 */
             !mb_ram_lcd_spi(0x10u) ||           /* column high nibble */
             !mb_ram_lcd_spi(0x04u))             /* visible RAM starts at column 4 */
@@ -221,7 +232,7 @@ __attribute__((always_inline)) static inline void mb_ram_lcd_clear(void)
             GPIOB->BSRR = MB_LCD_CS_PIN;
             return;
         }
-        GPIOA->BSRR = MB_LCD_A0_PIN;            /* data */
+        MB_LCD_A0_PORT->BSRR = MB_LCD_A0_PIN;            /* data */
         for (uint32_t i = 0; i < 128u; i++)
             if (!mb_ram_lcd_spi(0x00u))
             {
@@ -663,7 +674,7 @@ static uint8_t mb_read_header(uint8_t slot, mb_slot_header_t *hdr)
     if (slot >= MB_SLOT_COUNT)
         return MB_ERR_SLOT;
 
-    const uint32_t slotBase = MB_SLOT0_EXT_BASE + (uint32_t)slot * MB_SLOT_STRIDE;
+    const uint32_t slotBase = MB_SLOT_BASE(slot);
 
     mb_spi_err = 0;
     mb_ext_read(slotBase, (uint8_t *)hdr, sizeof(*hdr));
@@ -683,7 +694,7 @@ static uint8_t mb_validate(uint8_t slot, mb_slot_header_t *hdr, uint32_t *crcOut
     if (err != MB_OK)
         return err;
 
-    const uint32_t slotBase = MB_SLOT0_EXT_BASE + (uint32_t)slot * MB_SLOT_STRIDE;
+    const uint32_t slotBase = MB_SLOT_BASE(slot);
 
     mb_spi_err = 0;
     uint32_t crc = mb_ext_image_crc32(slotBase + MB_SLOT_IMG_OFFSET, hdr->image_size);
@@ -707,7 +718,7 @@ uint8_t MB_RestoreSlot(uint8_t slot, uint8_t *progress_line)
     if (err != MB_OK)
         return err;
 
-    const uint32_t slotBase = MB_SLOT0_EXT_BASE + (uint32_t)slot * MB_SLOT_STRIDE;
+    const uint32_t slotBase = MB_SLOT_BASE(slot);
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY
     /* No PY25Q16 driver access is allowed after this point: the sector cache is
@@ -757,7 +768,7 @@ uint8_t MB_SlotErase(uint8_t slot)
     if (slot >= MB_SLOT_COUNT || slot == MB_SLOT_BACKUP)
         return MB_ERR_SLOT;
 
-    const uint32_t base = MB_SLOT0_EXT_BASE + (uint32_t)slot * MB_SLOT_STRIDE;
+    const uint32_t base = MB_SLOT_BASE(slot);
 
     mb_spi_err = 0;
     mb_spi_polled_mode();
@@ -778,7 +789,7 @@ uint8_t MB_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_
     if (offset > MB_SLOT_STRIDE || len > MB_SLOT_STRIDE - offset)
         return MB_ERR_SIZE;
 
-    const uint32_t base = MB_SLOT0_EXT_BASE + (uint32_t)slot * MB_SLOT_STRIDE;
+    const uint32_t base = MB_SLOT_BASE(slot);
 
     mb_spi_err = 0;
     mb_spi_polled_mode();
@@ -922,11 +933,19 @@ uint32_t MB_Crc32Bytes(const uint8_t *p, uint32_t len)
 
 uint32_t MB_BankBase(uint8_t bank)
 {
+#ifdef ENABLE_K10
+    /* physical base of each config bank (see the K10 map in mb_flash.h) */
+    static const uint32_t k10_bank[MB_BANK_COUNT] = {
+        MB_K10_BANK0_BASE, 0x000B0000u, 0x000F0000u, 0x00182000u, 0x00192000u
+    };
+    return k10_bank[bank < MB_BANK_COUNT ? bank : 0u];
+#else
     if (bank == 0)
         return 0;                    /* bank 0 = historical config region */
     if (bank < MB_BANK_COUNT)
         return MB_BANK1_EXT_BASE + (uint32_t)(bank - 1u) * MB_BANK_SIZE;
     return 0;                        /* out of range -> safe default */
+#endif
 }
 
 static mb_mark_status_t mb_read_state_copy(uint32_t base, mb_state_t *st)
@@ -1226,7 +1245,7 @@ uint8_t MB_BackupInternalToSlot0(mb_progress_fn progress)
 {
     const uint8_t *img  = (const uint8_t *)MB_INT_APP_BASE;
     const uint32_t size = MB_INT_APP_SIZE;
-    const uint32_t base = MB_SLOT0_EXT_BASE + (uint32_t)MB_SLOT_BACKUP * MB_SLOT_STRIDE;
+    const uint32_t base = MB_SLOT_BASE(MB_SLOT_BACKUP);
 
     mb_spi_err = 0;
     mb_spi_polled_mode();

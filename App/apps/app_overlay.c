@@ -110,8 +110,13 @@ _Static_assert(APP_ASSET_MAX <= APP_OVERLAY_MAX,
                "assets are CRC-checked through the overlay buffer");
 _Static_assert(APP_SCREEN_SAVE_LEN == sizeof(gStatusLine) + sizeof(gFrameBuffer),
                "the saved screen is the status line plus the frame buffer");
+#ifdef ENABLE_K10
+_Static_assert(APP_SLOT_BASE(APP_SLOT_COUNT) <= 0x001FF000u,
+               "overlay app slots overlap the K10 device info");
+#else
 _Static_assert(APP_SLOT_BASE(APP_SLOT_COUNT) <= 0x001DE000u,
                "overlay app slots overlap the Sonic 4K reserve");
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
 /* The app region may grow up to 100 slots; the firmware asset zones follow. */
 #define APP_SLOT_CEILING 100u

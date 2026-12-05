@@ -48,7 +48,11 @@ void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size);
 #define PY25Q16_SECTOR_SIZE 0x00001000u
 
 /* Device-specific calibration occupies the start of this protected sector. */
+#ifdef ENABLE_K10
+#define PY25Q16_CALIBRATION_SECTOR_BASE 0x00020000u   /* K10: stock calibration, physical */
+#else
 #define PY25Q16_CALIBRATION_SECTOR_BASE 0x00010000u
+#endif
 
 /* Largest raw transfer accepted by one host command. */
 #define PY25Q16_RAW_CHUNK_SIZE 128u

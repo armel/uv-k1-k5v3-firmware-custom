@@ -1,3 +1,41 @@
+# uv-k10-pro-firmware-custom
+
+F4HWN custom firmware (armel's [uv-k1-k5v3-firmware-custom](https://github.com/armel/uv-k1-k5v3-firmware-custom),
+v7.0) ported to the **Quansheng UV-K10 Pro** (PY32F071, application at
+0x08002000 / 120 KiB). It follows the upstream design: the radio stays F4HWN,
+everything optional is an overlay app.
+
+K10 specifics:
+
+- **Board**: K10 pin map, 4x5 keypad + 3 side keys (A/B, V/M, BAND act as F+2,
+  F+3, F+1), RGB backlight, K10 TX path and calibration, K10 battery.
+- **APRS** with the upstream apps (APRS RX / APRS TX / Beacon / KISS TNC / Digi):
+  their receive audio comes from PB1 (ADC channel 9) on the K10. Build them with
+  `APP_TARGET=k10 ./compile-app.sh`.
+- **GNSS**: the built-in receiver (status page, GPS on/off in the menu). Apps
+  get its fix through the API `gps_position`; without a fix, the position the
+  phone sent over BLE.
+- **Si4732**: the SW Radio app (FM / AM / LSB / USB on the SW antenna, SSB patch
+  from the stock data at external 0x0A0000). Broadcast FM (BK1080, main
+  antenna) is the upstream FM app.
+- **BLE**: the stock BLE module (transparent UART 0xFFF2/0xFFF3) carries the
+  stock K10 protocol, as with the factory firmware. The UVK10 BLE iPhone app
+  works in part: VFO / dual-watch frequencies, time and position sync (0x02BC),
+  flash reads, RSSI / battery. Channel and settings writing do not apply: the
+  F4HWN layout differs from the stock one. Transmitting the phone's AX.25
+  frames (0x02DD) is not resident; use the KISS TNC app.
+- **Multiboot** as upstream 7.0 (hold MENU at power-on, UV Studio slots), on a
+  K10 external-flash map that leaves the stock data untouched
+  (0x000000-0x02FFFF, 0x050000-0x0AFFFF, 0x1FF000): slot 0 at 0x030000,
+  slots 1-4 at 0x102000, config banks 0xC0000 / 0xB0000 / 0xF0000 / 0x182000 /
+  0x192000, state at 0x100000, 46 app slots from 0x1A2000. See
+  `App/driver/mb_flash.h`.
+
+Build (Docker): `./compile-firmware.sh` with the K10 preset, or
+`docker run --rm -v "$PWD":/src -w /src uvk1-uvk5v3 bash -c 'cmake --preset K10 && cmake --build --preset K10'`.
+
+---
+
 # Stats
 
 ![Alt](https://repobeats.axiom.co/api/embed/ecdd86aa536b716f088339a0c5ee734558f78c28.svg "Repobeats analytics image")

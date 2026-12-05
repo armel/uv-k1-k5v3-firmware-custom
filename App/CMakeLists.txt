@@ -73,7 +73,6 @@ enable_feature(ENABLE_K10
     app/k10_gps.c
     driver/si4732.c
     driver/k10_ble.c
-    driver/k10_dualboot.c
     app/k10_clock.c
     app/k10_proto.c
 )
@@ -86,9 +85,6 @@ if(ENABLE_K10)
     endif()
     if(ENABLE_FLASHLIGHT)
         message(FATAL_ERROR "ENABLE_K10: the K10 has no flashlight (PC13 is PTT).")
-    endif()
-    if(ENABLE_FEAT_F4HWN_MULTIBOOT)
-        message(FATAL_ERROR "ENABLE_K10: multiboot slots collide with the K10 flash map.")
     endif()
 endif()
 

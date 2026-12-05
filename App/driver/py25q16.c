@@ -68,7 +68,26 @@ static volatile bool TC_Flag;
  * instruction. */
 #define DMA_BARRIER() __COMPILER_BARRIER()
 
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) && defined(ENABLE_K10)
+/* UV-K10 Pro with multiboot: logical 0x00000-0x0FFFF is the active config
+ * bank (physical, from MB_BankBase: bank 0 = 0xC0000), 0x10000-0x1FFFF the
+ * shared calibration mirror / logo / log at 0xD0000, >= 0x20000 physical
+ * (the stock data stays untouched). See the K10 map in mb_flash.h. */
+static uint32_t BankBase = 0x000C0000u;
+static bool gNoBankMap;   /* PY25Q16_WriteBufferPhys: stock-protocol writes by physical address */
+
+void PY25Q16_SetBankBase(uint32_t Base)
+{
+    BankBase = Base;
+}
+
+static inline uint32_t BankMap(uint32_t Address)
+{
+    if (gNoBankMap || Address >= 0x20000u)
+        return Address;
+    return Address < PY25Q16_BANK_SHARED_FROM ? Address + BankBase : Address + 0xC0000u;
+}
+#elif defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
 /* Active settings-bank base (see py25q16.h). 0 = bank 0 / historical
  * config region, i.e. an identity mapping. */
 static uint32_t BankBase = 0;
