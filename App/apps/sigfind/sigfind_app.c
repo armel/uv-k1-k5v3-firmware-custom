@@ -159,7 +159,8 @@ struct globals {
     /* the saved config, in its stored order: loaded and saved in place */
     uint8_t  cfgMagic, attStep, mode, audioMode, autoAtt, decayIdx, blHold, outOn;
     uint8_t  outCount, outHold;   /* serial output: line counter, ticks to skip */
-    char     outSt[2];            /* status letter: U sent, H no host, W refused, N no serial service */
+    uint8_t  outAsk;              /* the host asks for each line: answer, do not stream */
+    char     outSt[2];            /* status letter: U sent, A answering, H no host, W refused, N no serial service */
     uint8_t  blTick;
     bool     locked, fArm, fLongDone, quit, vfoAm, vfoUsb;
     uint8_t  audioTick, attHold, prevKey, histHead, histTick, histMax;
@@ -457,22 +458,47 @@ static void loadConfig(void){
  * host, or not taken within the firmware's 50 ms) pauses the output for 1 s,
  * so a stalled host holds the loop up at most once a second. While off, no
  * serial service is called: the USB port and K5Viewer are left alone.
- * The status bar shows the state: U sent, H no host (DTR clear), W a line
- * refused, N no serial service in this firmware. */
-static void serialOut(void){
+ * Answer when asked: any byte from the host stops the stream and asks for one
+ * line (serialAsk). While a host waits on the port it polls it, and that adds
+ * noise to the reading, so a question is answered at the next gap between the
+ * sampled windows (never inside one: the sweep detector needs evenly spaced
+ * samples), and the reading after an answer waits ASK_SETTLE_MS. The stream
+ * resumes when the host closes the port (DTR clear) or key 7 is cycled.
+ * The status bar shows the state: U sent, A answering, H no host (DTR clear),
+ * W a line refused, N no serial service in this firmware. */
+static bool sendLine(void){
     const app_api_t *const a=A;
-    if(!g.outOn){ g.outSt[0]=0; return; }
-    if(!a->serial_write){ g.outSt[0]='N'; return; }
-    if(g.outHold){ g.outHold--; return; }
-    if(!(a->serial_ctl(APP_SERIAL_USB,0)&APP_SERIAL_HOST)){ g.outSt[0]='H'; return; }
     char s[40], *o=put(s,"SF,");
     o=a->append_u32(o,g.outCount++); *o++=',';
     o=puti(o,qdb(g.smQ));            *o++=',';
     o=puti(o,qdb(g.peakQ));          *o++=',';
     o=a->append_u32(o,g.attStep);    *o++=',';
     *o++=g.mode==MODE_SWEEP?'S':'F'; *o++='\r'; *o++='\n';
-    if(!a->serial_write(APP_SERIAL_USB,s,(uint16_t)(o-s))){ g.outHold=20; g.outSt[0]='W'; }
+    return a->serial_write(APP_SERIAL_USB,s,(uint16_t)(o-s));
+}
+static void serialOut(void){
+    const app_api_t *const a=A;
+    if(!g.outOn){ g.outSt[0]=0; return; }
+    if(!a->serial_write){ g.outSt[0]='N'; return; }
+    if(g.outAsk){
+        if(a->serial_ctl(APP_SERIAL_USB,0)&APP_SERIAL_HOST) return;
+        g.outAsk=0;                       /* host gone: stream for the next one */
+    }
+    if(g.outHold){ g.outHold--; return; }
+    if(!(a->serial_ctl(APP_SERIAL_USB,0)&APP_SERIAL_HOST)){ g.outSt[0]='H'; return; }
+    if(!sendLine()){ g.outHold=20; g.outSt[0]='W'; }
     else g.outSt[0]='U';
+}
+/* A question from the host: answered with the latest reading, taken before
+ * it arrived. Looked for before measure(), after the screen update and after
+ * each sampled window. True when one was answered. */
+static bool serialAsk(void){
+    const app_api_t *const a=A;
+    char r[16];
+    if(!g.outOn || !a->serial_read || !a->serial_read(APP_SERIAL_USB,r,sizeof r)) return false;
+    g.outAsk=1;
+    g.outSt[0]=sendLine()?'A':'W';
+    return true;
 }
 
 static void saveConfig(void){
@@ -511,7 +537,7 @@ static void handleKeys(void){
         case APP_KEY_4:    g.autoAtt=!g.autoAtt; g.attHold=0; break;
         case APP_KEY_5:    g.decayIdx=cycleIndex(g.decayIdx,DECAY_COUNT,dir); break;
         case APP_KEY_6:    g.blHold^=1u; break;
-        case APP_KEY_7:    g.outOn^=1u; g.outHold=0; break;
+        case APP_KEY_7:    g.outOn^=1u; g.outHold=0; g.outAsk=0; break;
         default: break;
     } }
     g.fArm=false;
@@ -523,13 +549,14 @@ static void handleKeys(void){
 /* The tick's pause: two sweep windows sampled from PA4 (50 ms), the backlight
  * served every 96 samples (10 ms) as the 10 ms delays used to. */
 #define BL_SAMPLES   (SW_FS / 100u)
+#define ASK_SETTLE_MS 5u   /* after an answer, before the next reading */
 static void tickSample(void){
     const app_api_t *const a=A;
     /* The two per-sample services, held in registers: their table slots lie
      * past the ldr immediate range. Time counts from the tick's start. */
     uint32_t (*const clk)(void)=a->cycles_48mhz;
     uint16_t (*const sample)(void)=a->af_capture_sample;
-    const uint32_t t0=clk();
+    uint32_t t0=clk();
     uint32_t next=0;
     uint8_t bl=BL_SAMPLES;
     for(uint8_t w=0;w<2u;w++){
@@ -540,6 +567,10 @@ static void tickSample(void){
             if(!--bl){ bl=BL_SAMPLES; a->backlight_update(); }
         }
         sw_window(&sw,a->ticks_ms());
+        if(serialAsk()){
+            if(w) a->delay_ms(ASK_SETTLE_MS);   /* the reading comes next */
+            else { t0=clk(); next=0; }          /* the answer delays window 2: never bunch its samples */
+        }
     }
 }
 
@@ -578,6 +609,7 @@ void app_main(const app_api_t *api){
         handleKeys();
         if(g.quit) break;
 
+        if(serialAsk()) api->delay_ms(ASK_SETTLE_MS);
         measure();
         autoAttTick();
 
@@ -586,6 +618,7 @@ void app_main(const app_api_t *api){
         api->blit_full();
 
         feedback();
+        serialAsk();
         serialOut();
         /* backlight held on: backlight_on() re-arms the timeout (and the sleep
            timer); at full brightness already it changes nothing visible */
