@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Stand-in for APRSdroid on a computer: opens the radio's USB serial port,
-# prints every frame the KISS TNC app sends (frames heard on the air, and the
-# test frame of key 2), decoded, and optionally sends KISS data frames as
-# APRSdroid does. No dependency (termios), macOS and Linux.
+# Stand-in for a KISS client on a computer: opens the radio's USB serial port,
+# prints every frame the KISS TNC app sends (frames heard on the air), decoded,
+# and optionally sends KISS data frames as
+# a KISS client does. No dependency (termios), macOS and Linux.
 #
 #   python3 kiss_host.py                     # listen only, first /dev/cu.usbmodem* or /dev/ttyACM*
 #   python3 kiss_host.py --listen 600        # listen 10 minutes

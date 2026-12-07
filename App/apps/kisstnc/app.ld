@@ -1,9 +1,12 @@
 /* Overlay-app link script (POC).
  *
  * The blob is linked to run at the PY25Q16 sector-cache overlay VMA (shared with
- * the multiboot RAM stub — never both active at once). Code + rodata + data +
- * bss must all fit in the 4 KiB overlay. objcopy -O binary emits text+rodata+
- * data only; the loader zeroes the overlay before copying, so bss starts clean.
+ * the multiboot RAM stub — never both active at once). Code + rodata + data must
+ * fit in the 4 KiB overlay, and bss must fit behind them: objcopy -O binary
+ * emits text+rodata+data only, and the loader zeroes the whole overlay before
+ * copying code_size bytes (app_overlay.c: memset then ReadBuffer), so bss comes
+ * up clean without taking room in the blob. (Keeping bss inside .app made the
+ * linker write its zeros into the file: 108 bytes of blob for nothing.)
  *
  * VMA must match ADDR(.mb_workspace) in Core/py32f071xb.ld. If the firmware RAM
  * layout shifts, update APP_VMA and the loader's compile-time assert catches a
@@ -29,6 +32,11 @@ SECTIONS {
         . = ALIGN(4);
         *(.data .data.*)
         . = ALIGN(4);
+    } > APP
+
+    /* NOLOAD: not part of the blob, zeroed by the loader with the rest of the
+     * overlay; the ASSERT below still counts it against the 4 KiB. */
+    .appbss (NOLOAD) : {
         __app_bss_start = .;
         *(.bss .bss.* COMMON)
         . = ALIGN(4);

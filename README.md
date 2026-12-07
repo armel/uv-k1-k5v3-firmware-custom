@@ -178,9 +178,10 @@ GeoNav reuses that APRS position as the home QTH and shows the bearing and
 distance to a position handed off by the RS41, M10 or M20 radiosonde app.
 APRS DIGI is a deliberately limited `WIDE1-1` fill-in digipeater with
 path-independent duplicate suppression and channel-busy protection.
-KISS TNC makes the radio the TNC of APRSdroid (or any KISS client) over the
-USB-C cable: the phone runs the APRS application, the radio demodulates and
-transmits.
+KISS TNC makes the radio a full KISS TNC over the USB-C cable: the host runs
+the packet application, the radio demodulates and transmits. APRSdroid,
+LinBPQ, TFKISS and any other KISS client can use it, for APRS and AX.25
+connected mode.
 
 ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
 channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus
