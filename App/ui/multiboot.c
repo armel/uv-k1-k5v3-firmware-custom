@@ -287,7 +287,7 @@ static void mb_render_slots(uint8_t selected,
         UI_PrintStringSmallNormal(name, MB_NAME_TEXT_X, 0, fbLine);
         if (version_len)
             GUI_DisplaySmallest(version, version_x,
-                                (uint8_t)(fbLine * 8u + 1u), false, true);
+                                (uint8_t)(fbLine * 8u + 2u), false, true);
 
         /* Selected row: fixed rounded inverse capsule around the name only. */
         if (slot == selected)

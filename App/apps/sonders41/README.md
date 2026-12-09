@@ -177,6 +177,12 @@ Tune the radio to 433.650 MHz FM wide for this bench test. The generated files
 are synthetic SRD-band transmissions, not recordings of an operational sonde.
 Use only a frequency permitted by the Flipper's configured region.
 
+## Paged Sonde app
+
+The paged **Sonde** app (`../sonde`) includes `decrs41.c` as is, with the
+three other decoders: a change to the decoder applies to both apps, and
+its host tests cover both.
+
 ## Version
 
 Current: **v0.8**.

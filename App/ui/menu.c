@@ -393,7 +393,8 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_REMOVE_OFFSET,  "REMOVE\nOFFSET") \
     X(ACTION_OPT_FOXHUNT,        "FOX HUNT") \
     X(ACTION_OPT_BEACON,         "BEACON") \
-    X(ACTION_OPT_TONECALL,       "TONE CALL")
+    X(ACTION_OPT_TONECALL,       "TONE CALL") \
+    X(ACTION_OPT_APRS,           "APRS")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =
@@ -526,7 +527,12 @@ static const uint8_t CatAudio[]   = {
     MENU_SET_AUD, MENU_SET_RXG,
 #endif
 };
-static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
+static const uint8_t CatRadio[]   = {
+    MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR,
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    MENU_APRS,
+#endif
+};
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
 
@@ -828,6 +834,27 @@ static const char *UI_MENU_Name(uint8_t index, char *buffer)
     return buffer;
 }
 
+/* Format the bottom-left counter for the menus whose selection is a page,
+ * rather than a setting.  The total comes from the same limits used by the
+ * navigation, so SysInf automatically follows its optional pages. */
+static bool UI_MENU_FormatPageIndicator(char *buffer, int menu)
+{
+    if (!gIsInSubMenu || menu != MENU_VOL)
+        return false;
+
+    int32_t minimum;
+    int32_t maximum;
+    if (MENU_GetLimits((uint8_t)menu, &minimum, &maximum) != 0 ||
+        maximum < minimum || gSubMenuSelection < minimum ||
+        gSubMenuSelection > maximum)
+        return false;
+
+    sprintf(buffer, "P%u/%u",
+            (unsigned)(gSubMenuSelection - minimum + 1),
+            (unsigned)(maximum - minimum + 1));
+    return true;
+}
+
 void UI_DisplayMenu(void)
 {
     const unsigned int menu_list_width = 6; // max no. of characters on the menu list (left side)
@@ -890,8 +917,9 @@ void UI_DisplayMenu(void)
     if (gIsInSubMenu)
         FW_ASSETS_COPY(gFrameBuffer[0] + (8 * menu_list_width) + 1, BITMAP_CurrentIndicator);
 
-    // draw the menu index number/count
-    sprintf(String, "%2u.%u", 1 + gMenuCursor, gMenuListCount);
+    // Draw the menu index, or the current page for a paginated submenu.
+    if (!UI_MENU_FormatPageIndicator(String, m))
+        sprintf(String, "%2u.%u", 1 + gMenuCursor, gMenuListCount);
 
     UI_PrintStringSmallNormal(String, 2, 0, 6);
 
@@ -937,7 +965,8 @@ void UI_DisplayMenu(void)
             }
 
     #ifdef ENABLE_FEAT_F4HWN
-            sprintf(String, "%02u/%02u", 1 + menu_index, menu_count);
+            if (!UI_MENU_FormatPageIndicator(String, m))
+                sprintf(String, "%02u/%02u", 1 + menu_index, menu_count);
             UI_PrintStringSmallNormal(String, 6, 0, 6);
     #endif
         }
@@ -1178,6 +1207,9 @@ void UI_DisplayMenu(void)
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_TMR:
         case MENU_S_PRI:
+#endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
 #endif
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;

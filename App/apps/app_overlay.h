@@ -31,24 +31,47 @@
  * brick the radio - e.g. by driving the internal-flash controller itself. Only
  * install apps you trust.
  *
- * External-flash "Apps" region (carved from the free space in the PY25Q16 map,
- * after the multiboot markers and before the Sonic 4K reserve):
+ * External-flash "Apps" regions (carved from the free space in the PY25Q16 map,
+ * after the multiboot markers and before the firmware asset zones). Classic
+ * slots 0..63:
  *
  *   0x102000  slot 0   ]  64 slots x 8 KiB = 512 KiB
  *   0x104000  slot 1   ]  each slot: 4 KiB header sector + 4 KiB code
  *     ...              ]
- *   0x180000  slot 63  ]
+ *   0x180000  slot 63  ]  ends at 0x181FFF
+ *
+ * Big slots 64..79, at the top of the former expansion reserve, right below
+ * the firmware assets (0x1CA000), numbered downward from there so that the
+ * region can grow later without moving an installed app:
+ *
+ *   0x1C6000  slot 64  ]
+ *   0x1C2000  slot 65  ]  16 slots x 16 KiB = 256 KiB, 0x18A000..0x1C9FFF
+ *     ...              ]  each slot: 4 KiB header sector + 12 KiB code area
+ *   0x18A000  slot 79  ]
+ *
+ * Right below them, 0x188000..0x189FFF (8 KiB) holds the resident APRS RX log
+ * (app/aprs.c): growing the region further down means stepping over it;
+ * 0x182000..0x187FFF (24 KiB) stays free.
+ *
+ * A big slot takes any app; only a paged app (APP_FLAG_PAGED, API level 5)
+ * uses more than 4 KiB of its code area, see app_leaf_dir_t below.
  *
  * Header sector layout (slot-relative):
  *
  *   0x000  app_header_t (64 B)
  *   0x040  per-app config staged by cfg_save (16 B)
- *   0x050  name of the app that config belongs to (16 B, reserved up to 0x0FF);
- *          kept with the config when the slot is erased for an update
+ *   0x050  name of the app that config belongs to (16 B), kept with the config
+ *          when the slot is erased for an update
+ *   0x060  zero-based logical App Index order (0xFF until first validation)
+ *   0x061  reserved through 0x0FF
  *   0x100  packaged assets (API level 2, up to 3840 B, CRC-checked at launch);
  *          normally read-only, except for a validated config-proxy target block
  *          and for the screen saved at exit (APP_FLAG_SAVE_SCREEN)
- *   0x1000 code (<= 4 KiB, copied into the overlay RAM)
+ *   0x1000 code (<= 4 KiB, copied into the overlay RAM), or the code area of a
+ *          paged app (<= 12 KiB in a big slot)
+ *   then   in a big slot, the sectors past the code: the app's record log
+ *          (rec_log, API level 5), written while the app runs, outside the
+ *          code CRC; erased with the slot when the app is installed again
  *
  * Host tooling (APP_SlotErase/Write/Info) touches the external flash only and is
  * never brick-critical; a bad slot is simply refused at launch by the CRC check.
@@ -61,14 +84,31 @@
 #include <stdbool.h>
 #include "app_api.h"
 
-/* ---- external-flash Apps region ---- */
-#define APP_REGION_BASE   0x00102000u   /* first app slot                        */
-#define APP_SLOT_STRIDE   0x00002000u   /* 8 KiB per slot                        */
+/* ---- external-flash Apps regions ---- */
+#define APP_REGION_BASE   0x00102000u   /* first classic app slot                 */
+#define APP_SLOT_STRIDE   0x00002000u   /* 8 KiB per classic slot                */
 #define APP_CODE_OFFSET   0x00001000u   /* code starts after the 4 KiB header sector */
 #define APP_SECTOR_SIZE   0x00001000u   /* external NOR erase granularity        */
-#define APP_SLOT_COUNT    64u
+#define APP_CLASSIC_SLOT_COUNT 64u
+#define APP_BIG_SLOT_FIRST  64u         /* == APP_CLASSIC_SLOT_COUNT             */
+#define APP_BIG_SLOT_COUNT  16u
+#define APP_BIG_SLOT_STRIDE 0x00004000u /* 16 KiB per big slot                   */
+#define APP_BIG_REGION_TOP  0x001CA000u /* == MB_ASSET_REGION_BASE: slot 64 ends here */
+#define APP_BIG_CODE_MAX    0x00003000u /* code area of a big slot: 12 KiB       */
+#define APP_APRS_LOG_SIZE   0x00002000u /* kept right below the lowest big slot  */
+#define APP_SLOT_COUNT    80u           /* classic + big                         */
 #define APP_SLOT_READ_MAX 128u          /* largest host read of one slot          */
-#define APP_SLOT_BASE(s)  (APP_REGION_BASE + (uint32_t)(s) * APP_SLOT_STRIDE)
+#define APP_ORDER_OFFSET  0x00000060u   /* logical App Index position, 0-based    */
+#define APP_ORDER_NONE    0xFFu         /* no persistent logical position yet     */
+#define APP_IS_BIG_SLOT(s) ((uint32_t)(s) >= APP_BIG_SLOT_FIRST)
+#define APP_SLOT_SIZE(s)   (APP_IS_BIG_SLOT(s) ? APP_BIG_SLOT_STRIDE : APP_SLOT_STRIDE)
+#define APP_CLASSIC_SLOT_BASE(s) (APP_REGION_BASE + (uint32_t)(s) * APP_SLOT_STRIDE)
+#define APP_BIG_SLOT_BASE(s) \
+    (APP_BIG_REGION_TOP - ((uint32_t)(s) - APP_BIG_SLOT_FIRST + 1u) * APP_BIG_SLOT_STRIDE)
+
+/* Physical base of a slot of either region (slot < APP_SLOT_COUNT). */
+uint32_t APP_SlotBase(uint8_t slot);
+#define APP_SLOT_BASE(s)  APP_SlotBase(s)
 
 /* ---- overlay RAM budget: the PY25Q16 4 KiB sector cache reused as workspace.
  * The link VMA itself is pinned in Core/py32f071xb.ld (ORIGIN+0x280) and passed
@@ -99,6 +139,16 @@
 #define APP_SCREEN_SAVE_LEN  1024u
 #define APP_FLAG_SHORTCUT_SHIFT 8u
 #define APP_FLAG_SHORTCUT_MASK  0x0F00u
+/* Paged app (API level 5): the code area holds a leaf directory, the root and
+ * the leaves (app_leaf_dir_t). Needs api_min >= APP_API_LEAVES, so that an
+ * older firmware, which ignores this flag, refuses the app (APP_ERR_ABI). */
+#define APP_FLAG_PAGED       0x1000u
+/* Prefers a big slot: the code fits a classic slot, but the app keeps a record
+ * log (rec_log, API level 5), which only a big slot holds, in the sectors past
+ * its code. Installers (UV-Studio, install_app.py) give it a free big slot,
+ * else a classic slot, where it runs without the log (its RAM history only).
+ * The loader ignores the flag. */
+#define APP_FLAG_BIG_SLOT    0x2000u
 #define APP_VERSION_LEN   16
 
 /* Shortcut IDs: the value of the header's shortcut field, one per app (the
@@ -109,6 +159,8 @@
 #define APP_SHORTCUT_BEACON   0x04u
 #define APP_SHORTCUT_BEAM     0x08u
 #define APP_SHORTCUT_TONECALL 0x03u
+#define APP_SHORTCUT_SPECTRUM 0x05u
+#define APP_SHORTCUT_APRS     0x06u
 
 /* Optional resident facilities an app may require.  Requirements live in the
  * previously reserved header bytes, so app_header_t remains 64 bytes. */
@@ -146,6 +198,35 @@ typedef struct {
     uint16_t asset_size;              /* bytes at APP_ASSET_OFFSET, 0 = none    */
     uint16_t asset_crc;               /* low 16 bits of the assets' CRC-32      */
 } app_header_t;
+
+/* ---- paged apps (APP_FLAG_PAGED, API level 5; App/apps/pack_app.py) ----
+ * Code area of a paged app, in this order: this directory, its leaf table
+ * (count x app_leaf_t), the root image at root_off, the leaf images.
+ * code_size and code_crc32 cover the whole area, which the loader checks in
+ * the flash at launch; it then copies the root to the overlay (the link VMA,
+ * entry at entry_off) and checks it again in RAM. leaf_load() copies a leaf to
+ * the window, at win_off in the overlay past the root and its .bss, where
+ * every leaf is linked, and checks its CRC in RAM each time. */
+#define APP_LEAF_MAGIC    0x31564C46u   /* "FLV1"                                */
+#define APP_LEAF_MAX      16u           /* leaves per app                        */
+#define APP_LEAF_NONE     0xFFu         /* no usable leaf in the window          */
+
+typedef struct {
+    uint32_t magic;                   /* APP_LEAF_MAGIC                         */
+    uint32_t root_crc32;              /* CRC-32 (zlib) of the root image        */
+    uint16_t root_off;                /* root image offset in the code area     */
+    uint16_t root_size;               /* root bytes, .bss included              */
+    uint16_t win_off;                 /* leaf window offset in the overlay      */
+    uint16_t win_size;                /* leaf window bytes                      */
+    uint8_t  count;                   /* leaves, <= APP_LEAF_MAX                */
+    uint8_t  reserved[3];
+} app_leaf_dir_t;
+
+typedef struct {
+    uint16_t off;                     /* leaf image offset in the code area     */
+    uint16_t size;                    /* leaf image bytes, <= win_size          */
+    uint32_t crc32;                   /* CRC-32 (zlib) of the leaf image        */
+} app_leaf_t;
 
 enum {
     APP_OK = 0,
@@ -202,9 +283,13 @@ uint8_t APP_LaunchOverlayShortcut(uint8_t shortcut);
 bool    APP_OverlayShortcutInstalled(uint8_t shortcut);  /* an app holds this shortcut ID */
 
 /* Host-tool slot management (external flash only, never brick-critical).
- * Erase normally preserves the tagged local configuration for an app update;
- * a slot reorder passes false because it restores the complete source image. */
+ * Erase normally preserves the tagged local configuration and logical order
+ * for an app update. Physical storage and the App Index order are independent:
+ * a classic and a big app can therefore be adjacent in the launcher. */
 uint8_t APP_SlotInfo(uint8_t slot, app_header_t *out_header);
+uint8_t APP_SlotOrder(uint8_t slot);
+uint8_t APP_SlotSetOrder(uint8_t slot, uint8_t order);
+uint8_t APP_SlotEnsureOrder(uint8_t slot);
 uint8_t APP_SlotRead(uint8_t slot, uint32_t offset, void *data, uint16_t len);
 uint8_t APP_SlotErase(uint8_t slot, bool preserve_config);
 uint8_t APP_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len);

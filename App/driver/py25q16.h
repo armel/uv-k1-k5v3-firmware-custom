@@ -31,7 +31,8 @@ void PY25Q16_SectorErase(uint32_t Address);
 void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size);
 #endif
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 /* Full external-flash access by TRUE physical address, bypassing the active
  * config-bank mapping (BankMap) and the sector cache. Backs the host
  * dump/restore UART commands and cable AirCopy, so the whole 2 MiB image can be

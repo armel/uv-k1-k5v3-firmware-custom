@@ -1441,7 +1441,7 @@ void UART_HandleCommand(uint32_t Port)
         // ---- overlay-app slot management ("Apps") -------------------------
         // Parallels the firmware-slot family (0x072x); targets the external-flash
         // Apps region. External flash only, never brick-critical.
-        case 0x0730: // app slot info: read the 64-byte header only
+        case 0x0730: // app slot info: header + persistent logical App Index order
         {
             if (pUART_Command->Header.Size < 1u) break;   // needs Data[0] (slot)
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -1454,12 +1454,14 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Slot;
                 uint8_t  Status;
                 uint8_t  Hdr[sizeof(app_header_t)];
+                uint8_t  Order;
             } Reply;
             Reply.Header.ID   = 0x0731;
-            Reply.Header.Size = 2 + sizeof(app_header_t);
+            Reply.Header.Size = 3 + sizeof(app_header_t);
             Reply.Slot        = slot;
             Reply.Status      = status;
             memcpy(Reply.Hdr, &hdr, sizeof(hdr));
+            Reply.Order       = APP_SlotOrder(slot);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
@@ -1536,6 +1538,7 @@ void UART_HandleCommand(uint32_t Port)
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
             uint8_t  slot = pUART_Command->Data[0];
             uint8_t  status = APP_ValidateSlot(slot, NULL);
+            (void)APP_SlotEnsureOrder(slot);
             // Also when refused: an incompatible app is installed and listed all the same.
             APP_NotifySlotChanged();
             struct __attribute__((packed)) {
@@ -1551,7 +1554,37 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0760: // app slot read: bounded access within one 8 KiB slot
+        case 0x076A: // set one slot's 0-based logical App Index order
+        {
+            if (pUART_Command->Header.Size != 6u) break;
+            gSerialConfigCountDown_500ms = 12;
+            const uint8_t slot  = pUART_Command->Data[0];
+            const uint8_t order = pUART_Command->Data[1];
+            const uint32_t ts = (uint32_t)pUART_Command->Data[2]
+                              | ((uint32_t)pUART_Command->Data[3] << 8)
+                              | ((uint32_t)pUART_Command->Data[4] << 16)
+                              | ((uint32_t)pUART_Command->Data[5] << 24);
+            uint8_t status = ts == mb_port_timestamp(Port)
+                ? APP_SlotSetOrder(slot, order)
+                : APP_ERR_AUTH;
+            if (status == APP_OK)
+                APP_NotifySlotChanged();
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t Slot;
+                uint8_t Status;
+                uint8_t Order;
+            } Reply;
+            Reply.Header.ID   = 0x076B;
+            Reply.Header.Size = 3u;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            Reply.Order       = order;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0760: // app slot read: bounded access within one slot (8 or 16 KiB)
         {
             if (pUART_Command->Header.Size != 12u) break;
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)

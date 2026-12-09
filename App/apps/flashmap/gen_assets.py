@@ -9,7 +9,7 @@ a.text("T_TITLE", "FLASH MAP")
 a.table("T_ZONE", [
     "CONFIG 0", "CALIBRATION", "CAL RESERVE", "BOOT LOGO", "FREE", "RX/TX LOG",
     "CONFIG 1", "CONFIG 2", "CONFIG 3", "CONFIG 4",
-    "STATE A", "STATE B", "APP RESERVE",
+    "STATE A", "STATE B", "FREE", "APRS LOG",
     "FW0 ASSETS", "FW1 ASSETS", "FW2 ASSETS", "FW3 ASSETS", "FW4 ASSETS",
     "SONIC 4K", "SECURITY 1", "SECURITY 2", "SECURITY 3",
 ])
@@ -23,7 +23,7 @@ a.table("T_DESC", [
     "Multiboot slot, 128 KB",
     "Private channels + settings",
     "Overlay app slot",
-    "Reserve for 36 app slots",
+    "Resident APRS RX log",
     "Firmware fonts + UI data",
     "Sonic 4K interop area",
     "Blank, all bytes FF",

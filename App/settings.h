@@ -135,8 +135,9 @@ enum ACTION_OPT_t {
     ACTION_OPT_FOXHUNT        = 22,
     ACTION_OPT_BEACON         = 23,
     ACTION_OPT_TONECALL       = 24,
+    ACTION_OPT_APRS           = 25,   // resident background APRS (Bell 202) RX
 
-    ACTION_OPT_LEN            = 25
+    ACTION_OPT_LEN            = 26
 };
 
 #ifdef ENABLE_VOICE
@@ -355,4 +356,12 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 #ifdef ENABLE_FEAT_F4HWN
     void SETTINGS_ResetTxLock(void);
 #endif
+
+// Background APRS RX at power-on (app/aprs.c): on/off and a format marker at
+// 0xA18E..0xA18F, past the mapped settings (0xA178) and at the address the
+// UV-K10 Pro uses. Off when the marker is missing: listening keeps the radio
+// out of power save. Each config bank keeps its own.
+#define APRS_SETTING_ADDR     0x00A18Eu
+#define APRS_SETTING_MAGIC    0xA7u
+
 #endif

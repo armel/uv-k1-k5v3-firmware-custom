@@ -149,6 +149,9 @@
     MENU_ITEM("SetFnt",      MENU_SET_FNT       )
 #endif
 #endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    MENU_ITEM("AprsRx",      MENU_APRS          ) // background APRS RX at power-on
+#endif
     // hidden menu items from here on
     // enabled if pressing both the PTT and upper side button at power-on
     MENU_ITEM("F Lock",      MENU_F_LOCK        )

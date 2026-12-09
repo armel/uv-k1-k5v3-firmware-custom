@@ -32,6 +32,9 @@
     #include "apps/app_overlay.h"
 #endif
 #include "app/scanner.h"
+#ifdef ENABLE_SPECTRUM
+    #include "app/spectrum.h"
+#endif
 #include "audio.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "driver/bk1080.h"
@@ -53,6 +56,9 @@
 #endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     #include "app/foxhunt.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     #include "ui/menu.h"
@@ -136,6 +142,9 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    [ACTION_OPT_APRS] = &ACTION_Aprs,
+#endif
 };
 
 static_assert(ARRAY_SIZE(action_opt_table) == ACTION_OPT_LEN);
@@ -146,6 +155,8 @@ static_assert(ACTION_OPT_REMOVE_OFFSET == 21);
 static_assert(ACTION_OPT_FOXHUNT == 22);
 static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
+static_assert(ACTION_OPT_APRS == 25);
+static_assert(ACTION_OPT_LEN == 26);
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -170,6 +181,9 @@ bool ACTION_IsAvailable(uint8_t action)
         case ACTION_OPT_BEAM:     shortcut = APP_SHORTCUT_BEAM;     break;
 #endif
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case ACTION_OPT_APRS:     shortcut = APP_SHORTCUT_APRS;     break;
+#endif
         default:                  return true;
     }
     return APP_OverlayShortcutInstalled(shortcut);
@@ -363,6 +377,9 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
 #if defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         case ACTION_OPT_BEACON:
 #endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case ACTION_OPT_APRS:
+#endif
             return true;
 
         default:
@@ -535,6 +552,18 @@ static void ACTION_ToneCall(void)
 }
 #endif
 
+#if defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void ACTION_Spectrum(void)
+{
+#ifdef ENABLE_SPECTRUM
+    APP_RunSpectrum();
+    GUI_SelectNextDisplay(DISPLAY_MAIN);
+#else
+    ACTION_LaunchApp(APP_SHORTCUT_SPECTRUM);
+#endif
+}
+#endif
+
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 void ACTION_FoxHunt(void)
 {
@@ -555,6 +584,15 @@ void ACTION_Beacon(void)
     GUI_SelectNextDisplay(DISPLAY_MAIN);
 #else
     ACTION_LaunchApp(APP_SHORTCUT_BEACON);
+#endif
+}
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+void ACTION_Aprs(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    ACTION_LaunchApp(APP_SHORTCUT_APRS);   /* APRS RX shows the APRS log */
 #endif
 }
 #endif

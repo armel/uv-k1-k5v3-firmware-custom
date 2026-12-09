@@ -3,6 +3,9 @@
  *
  * Read-only physical map of the external SPI flash. Firmware and app names
  * are taken directly from their on-flash headers; no resident state is changed.
+ * The 64 classic app slots are followed by a free gap, the APRS log and the
+ * 16 big slots (API level 5), listed in flash order: numbered downward from
+ * the firmware assets, slot 79 comes first.
  * The multiboot state marks the running firmware slot, the active config
  * bank and the current state sector LIVE.
  * MENU dumps the zone on the top card (hex or text, STAR toggles); in the
@@ -36,9 +39,12 @@
 #define STATE_FIRST         (CONFIG_FIRST + CONFIG_COUNT)
 #define APP_SLOT_FIRST      (STATE_FIRST + 2u)
 #define APP_SLOT_COUNT      64u
-#define APP_SLOT_CEILING    100u
-#define APP_RESERVE_FIRST   (APP_SLOT_FIRST + APP_SLOT_COUNT)
-#define FW_ASSET_FIRST      (APP_RESERVE_FIRST + 1u)
+#define APP_FREE_ENTRY      (APP_SLOT_FIRST + APP_SLOT_COUNT)
+#define APRS_LOG_ENTRY      (APP_FREE_ENTRY + 1u)
+#define BIG_SLOT_FIRST      (APRS_LOG_ENTRY + 1u)
+#define BIG_SLOT_COUNT      16u
+#define BIG_SLOT_LAST       (APP_SLOT_COUNT + BIG_SLOT_COUNT - 1u)  /* slot 79 */
+#define FW_ASSET_FIRST      (BIG_SLOT_FIRST + BIG_SLOT_COUNT)
 #define FW_ASSET_COUNT      FW_SLOT_COUNT
 #define SONIC_FIRST         (FW_ASSET_FIRST + FW_ASSET_COUNT)
 #define BREAK_ENTRY         (SONIC_FIRST + 1u)  /* before the registers: own space */
@@ -55,12 +61,20 @@
 #define FW_FLAG_COMMITTED   0x0001u
 #define FW_IMAGE_MAX        0x0001D800u
 
+#define CONFIG_BASE         0x000C0000u
+#define CONFIG_STRIDE       0x00010000u
+
 #define APP_REGION_BASE     0x00102000u
 #define APP_SLOT_STRIDE     0x00002000u
+#define APP_FREE_BASE       (APP_REGION_BASE + APP_SLOT_COUNT * APP_SLOT_STRIDE)
+#define APRS_LOG_BASE       0x00188000u
+#define APRS_LOG_SIZE       0x00002000u
+#define BIG_REGION_BASE     (APRS_LOG_BASE + APRS_LOG_SIZE)
+#define BIG_SLOT_STRIDE     0x00004000u
 #define APP_MAGIC           0x31504146u
 #define APP_HEADER_VERSION  1u
 #define APP_FLAG_COMMITTED  0x0001u
-#define APP_CODE_MAX        0x00001000u
+#define APP_CODE_OFFSET     0x00001000u   /* the code follows the header sector */
 
 #define FW_ASSET_REGION_BASE 0x001CA000u
 #define FW_ASSET_SLOT_SIZE   0x00004000u
@@ -150,9 +164,11 @@ _Static_assert(sizeof(app_header_t) == 64u && offsetof(app_header_t, name) == 20
 _Static_assert(sizeof(state_record_t) == 24u &&
                offsetof(state_record_t, state_crc32) == 20u,
                "multiboot state layout changed");
-_Static_assert(APP_REGION_BASE + APP_SLOT_CEILING * APP_SLOT_STRIDE ==
+_Static_assert(APP_FREE_BASE < APRS_LOG_BASE,
+               "the APRS log must stay above the classic app slots");
+_Static_assert(BIG_REGION_BASE + BIG_SLOT_COUNT * BIG_SLOT_STRIDE ==
                FW_ASSET_REGION_BASE,
-               "app reserve must end where firmware assets start");
+               "big slots must end where firmware assets start");
 _Static_assert(FW_ASSET_REGION_BASE + FW_ASSET_COUNT * FW_ASSET_SLOT_SIZE ==
                SONIC_REGION_BASE,
                "firmware assets must end where Sonic 4K starts");
@@ -184,19 +200,42 @@ struct globals {
 static struct globals g;
 #define A (g.api)
 
-static const uint32_t first_starts[] = {
-    0x000000u, 0x010000u, 0x010200u, 0x011000u, 0x012000u, 0x018000u,
-};
+/* The entries in runs, in flash order: first entry, start and stride (the
+ * size of a single zone), in 256-byte units. An entry belongs to the last run
+ * that starts at or before it; a security register is SEC_SIZE long. */
+typedef struct {
+    uint16_t first;
+    uint16_t base;
+    uint16_t stride;
+} run_t;
 
-static const uint32_t first_ends[] = {
-    0x00FFFFu, 0x0101FFu, 0x010FFFu, 0x011FFFu, 0x017FFFu, 0x01FFFFu,
+#define RUN(first, base, stride) \
+    { (uint16_t)(first), (uint16_t)((base) >> 8), (uint16_t)((stride) >> 8) }
+
+static const run_t runs[] = {
+    RUN(0u, 0x000000u, 0x010000u),                          /* CONFIG 0    */
+    RUN(1u, 0x010000u, 0x000200u),                          /* CALIBRATION */
+    RUN(2u, 0x010200u, 0x000E00u),                          /* CAL RESERVE */
+    RUN(3u, 0x011000u, 0x001000u),                          /* BOOT LOGO   */
+    RUN(4u, 0x012000u, 0x006000u),                          /* FREE        */
+    RUN(5u, 0x018000u, 0x008000u),                          /* RX/TX LOG   */
+    RUN(FW_SLOT_FIRST, FW_SLOT_BASE, FW_SLOT_STRIDE),
+    RUN(CONFIG_FIRST, CONFIG_BASE, CONFIG_STRIDE),
+    RUN(STATE_FIRST, STATE_BASE, STATE_SECTOR),
+    RUN(APP_SLOT_FIRST, APP_REGION_BASE, APP_SLOT_STRIDE),
+    RUN(APP_FREE_ENTRY, APP_FREE_BASE, APRS_LOG_BASE - APP_FREE_BASE),
+    RUN(APRS_LOG_ENTRY, APRS_LOG_BASE, APRS_LOG_SIZE),
+    RUN(BIG_SLOT_FIRST, BIG_REGION_BASE, BIG_SLOT_STRIDE),
+    RUN(FW_ASSET_FIRST, FW_ASSET_REGION_BASE, FW_ASSET_SLOT_SIZE),
+    RUN(SONIC_FIRST, SONIC_REGION_BASE, EXT_FLASH_END + 1u - SONIC_REGION_BASE),
+    RUN(SEC_FIRST, SEC_BASE, SEC_STRIDE),
 };
 
 /* Entry shown at the top for keys 0..9: 1..9 in flash order, 0 the end. */
 static const uint8_t section_entries[10] = {
     BREAK_ENTRY,                        /* SECURITY REGISTERS, then 1 to 3 */
     0u, 1u, 3u, 5u,                     /* CONFIG 0, CALIBRATION, LOGO, LOG */
-    FW_SLOT_FIRST, CONFIG_FIRST, STATE_FIRST, APP_SLOT_FIRST, APP_RESERVE_FIRST,
+    FW_SLOT_FIRST, CONFIG_FIRST, STATE_FIRST, APP_SLOT_FIRST, BIG_SLOT_FIRST,
 };
 
 static char hex_digit(uint8_t value)
@@ -296,37 +335,15 @@ static void load_security(void)
     spi_release();
 }
 
+/* Never asked for the break, which has no range of its own. */
 static void entry_range(uint16_t entry, uint32_t *start, uint32_t *end)
 {
-    if (entry < FW_SLOT_FIRST) {
-        *start = first_starts[entry];
-        *end = first_ends[entry];
-    } else if (entry < CONFIG_FIRST) {
-        *start = FW_SLOT_BASE + (uint32_t)(entry - FW_SLOT_FIRST) * FW_SLOT_STRIDE;
-        *end = *start + FW_SLOT_STRIDE - 1u;
-    } else if (entry < STATE_FIRST) {
-        *start = 0x0C0000u + (uint32_t)(entry - CONFIG_FIRST) * 0x00010000u;
-        *end = *start + 0x0000FFFFu;
-    } else if (entry < APP_SLOT_FIRST) {
-        *start = STATE_BASE + (uint32_t)(entry - STATE_FIRST) * STATE_SECTOR;
-        *end = *start + STATE_SECTOR - 1u;
-    } else if (entry < APP_RESERVE_FIRST) {
-        *start = APP_REGION_BASE + (uint32_t)(entry - APP_SLOT_FIRST) * APP_SLOT_STRIDE;
-        *end = *start + APP_SLOT_STRIDE - 1u;
-    } else if (entry == APP_RESERVE_FIRST) {
-        *start = APP_REGION_BASE + APP_SLOT_COUNT * APP_SLOT_STRIDE;
-        *end = FW_ASSET_REGION_BASE - 1u;
-    } else if (entry < SONIC_FIRST) {
-        *start = FW_ASSET_REGION_BASE +
-                 (uint32_t)(entry - FW_ASSET_FIRST) * FW_ASSET_SLOT_SIZE;
-        *end = *start + FW_ASSET_SLOT_SIZE - 1u;
-    } else if (entry == SONIC_FIRST) {
-        *start = SONIC_REGION_BASE;
-        *end = EXT_FLASH_END;
-    } else {
-        *start = SEC_BASE + (uint32_t)(entry - SEC_FIRST) * SEC_STRIDE;
-        *end = *start + SEC_SIZE - 1u;
-    }
+    const run_t *run = &runs[sizeof(runs) / sizeof(runs[0]) - 1u];
+    while (entry < run->first)
+        run--;
+    const uint32_t stride = (uint32_t)run->stride << 8;
+    *start = ((uint32_t)run->base << 8) + (uint32_t)(entry - run->first) * stride;
+    *end = *start + (entry >= SEC_FIRST ? SEC_SIZE : stride) - 1u;
 }
 
 static void format_range(char *out, uint32_t start, uint32_t end)
@@ -406,14 +423,19 @@ static bool read_fw_header(uint8_t slot, fw_header_t *header)
            header->image_size != 0u && header->image_size <= FW_IMAGE_MAX;
 }
 
-static bool read_app_header(uint8_t slot, app_header_t *header)
+/* The code area is the rest of the slot: 4 KiB in a classic one, 12 KiB in
+ * a big one. */
+static bool read_app_header(uint16_t entry, app_header_t *header)
 {
-    A->sys_storage_read(APP_REGION_BASE + (uint32_t)slot * APP_SLOT_STRIDE,
-                        header, sizeof(*header));
+    uint32_t start;
+    uint32_t end;
+    entry_range(entry, &start, &end);
+    A->sys_storage_read(start, header, sizeof(*header));
     return header->magic == APP_MAGIC &&
            header->hdr_version == APP_HEADER_VERSION &&
            (header->flags & APP_FLAG_COMMITTED) != 0u &&
-           header->code_size != 0u && header->code_size <= APP_CODE_MAX;
+           header->code_size != 0u &&
+           header->code_size <= end + 1u - start - APP_CODE_OFFSET;
 }
 
 /* Copy the printable prefix of a header string; returns the new end. */
@@ -430,11 +452,11 @@ static char *copy_printable(char *out, const char *text, uint8_t maximum)
     return out + count;
 }
 
-static void format_slot(uint8_t slot, bool firmware, char *out)
+static void format_slot(uint16_t entry, uint8_t slot, bool firmware, char *out)
 {
     slot_header_t header;
     const bool valid = firmware ? read_fw_header(slot, &header.fw)
-                                : read_app_header(slot, &header.app);
+                                : read_app_header(entry, &header.app);
     char *name = put_slot(out, firmware, slot);
 
     if (!valid) {
@@ -473,10 +495,10 @@ static void format_fw_description(uint8_t slot, char *out)
 }
 
 /* "1.13: 4KB code, 1KB assets" */
-static void format_app_description(uint8_t slot, char *out)
+static void format_app_description(uint16_t entry, char *out)
 {
     app_header_t header;
-    if (!read_app_header(slot, &header)) {
+    if (!read_app_header(entry, &header)) {
         asset_text(T_DESC + 8u * T_DESC_STRIDE, out, T_DESC_STRIDE);
         return;
     }
@@ -581,18 +603,23 @@ static void format_label(uint16_t entry, char *out)
     if (entry < FW_SLOT_FIRST) {
         asset_text(T_ZONE + entry * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     } else if (entry < CONFIG_FIRST) {
-        format_slot((uint8_t)(entry - FW_SLOT_FIRST), true, out);
+        format_slot(entry, (uint8_t)(entry - FW_SLOT_FIRST), true, out);
     } else if (entry < STATE_FIRST) {
         const uint16_t zone = 6u + entry - CONFIG_FIRST;
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     } else if (entry < APP_SLOT_FIRST) {
         const uint16_t zone = 10u + entry - STATE_FIRST;
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
-    } else if (entry < APP_RESERVE_FIRST) {
-        format_slot((uint8_t)(entry - APP_SLOT_FIRST), false, out);
+    } else if (entry < APP_FREE_ENTRY) {
+        format_slot(entry, (uint8_t)(entry - APP_SLOT_FIRST), false, out);
+    } else if ((uint16_t)(entry - BIG_SLOT_FIRST) < BIG_SLOT_COUNT) {
+        format_slot(entry, (uint8_t)(BIG_SLOT_FIRST + BIG_SLOT_LAST - entry),
+                    false, out);
     } else {
-        /* the break has no label of its own */
-        const uint16_t zone = 12u + entry - APP_RESERVE_FIRST - (entry > BREAK_ENTRY);
+        /* FREE, APRS LOG, then past the big slots; the break has no label */
+        const uint16_t zone = 12u + entry - APP_FREE_ENTRY -
+                              (entry > BIG_SLOT_FIRST ? BIG_SLOT_COUNT : 0u) -
+                              (entry > BREAK_ENTRY);
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     }
 }
@@ -610,10 +637,13 @@ static void format_description(uint16_t entry, char *out)
     } else if (entry < APP_SLOT_FIRST) {
         format_state_description((uint8_t)(entry - STATE_FIRST), out);
         return;
-    } else if (entry < APP_RESERVE_FIRST) {
-        format_app_description((uint8_t)(entry - APP_SLOT_FIRST), out);
+    } else if (entry < APP_FREE_ENTRY ||
+               (uint16_t)(entry - BIG_SLOT_FIRST) < BIG_SLOT_COUNT) {
+        format_app_description(entry, out);
         return;
-    } else if (entry == APP_RESERVE_FIRST) {
+    } else if (entry == APP_FREE_ENTRY) {
+        description = 4u;
+    } else if (entry == APRS_LOG_ENTRY) {
         description = 9u;
     } else if (entry < SONIC_FIRST) {
         description = 10u;
@@ -641,15 +671,16 @@ static uint8_t entry_type(uint16_t entry)
         return 1u;
     if (entry == 3u)
         return 2u;
-    if (entry == 2u || entry == 4u || entry == APP_RESERVE_FIRST)
+    if (entry == 2u || entry == 4u || entry == APP_FREE_ENTRY)
         return 3u;
-    if (entry == 5u)
+    if (entry == 5u || entry == APRS_LOG_ENTRY)
         return 4u;
     if (entry >= FW_SLOT_FIRST && entry < CONFIG_FIRST)
         return 5u;
     if (entry >= STATE_FIRST && entry < APP_SLOT_FIRST)
         return 6u;
-    if (entry >= APP_SLOT_FIRST && entry < APP_RESERVE_FIRST)
+    if ((entry >= APP_SLOT_FIRST && entry < APP_FREE_ENTRY) ||
+        (entry >= BIG_SLOT_FIRST && entry < FW_ASSET_FIRST))
         return 7u;
     if (entry >= FW_ASSET_FIRST && entry < SONIC_FIRST)
         return 9u;
@@ -667,7 +698,7 @@ static void draw_type_capsule(uint16_t entry, uint8_t line)
 
 static bool entry_is_unused(uint16_t entry)
 {
-    return entry == 2u || entry == 4u || entry == APP_RESERVE_FIRST;
+    return entry == 2u || entry == 4u || entry == APP_FREE_ENTRY;
 }
 
 static void draw_ribbon(bool separator, uint8_t line)

@@ -47,10 +47,11 @@ static void app_status_bar(void)
 }
 
 /* Fixed selection capsule around the primary information (the app name).
- * Slot number stays in the normal font; size is plain 3x5 metadata. */
-#define APP_NAME_BOX_START 19u
-#define APP_NAME_BOX_END   102u
-#define APP_NAME_TEXT_X    21u
+ * The logical 001..080 index stays in the normal font; size is 3x5 metadata. */
+#define APP_NAME_BOX_START 24u
+#define APP_NAME_BOX_END   105u
+#define APP_NAME_TEXT_X    26u
+#define APP_NAME_TEXT_MAX  ((APP_NAME_BOX_END - APP_NAME_TEXT_X) / 7u)
 
 static void app_invert_name(uint8_t line)
 {
@@ -156,23 +157,30 @@ static void app_copy(char *dst, uint8_t cap, const char *src, uint8_t src_cap)
 }
 
 /* Display the code payload rounded up to 0.1 KiB, so the compact value never
- * understates the space occupied by the app.  The space before "KB" is omitted
- * because this secondary value is rendered in the tiny 3x5 font. */
+ * understates the space occupied by the app.  The tiny secondary value uses
+ * only "K"; a paged app reaches 12 KiB, shown as whole KiB ("12K"). */
 static void app_format_size(char out[6], uint32_t bytes)
 {
-    if (bytes > APP_OVERLAY_MAX)
+    if (bytes > APP_BIG_CODE_MAX)
     {
-        memcpy(out, "--KB", 5u);
+        memcpy(out, "--K", 4u);
         return;
     }
 
     const uint16_t tenths = (uint16_t)((bytes * 10u + 1023u) / 1024u);
+    if (tenths >= 100u)
+    {
+        const uint8_t kib = (uint8_t)((tenths + 9u) / 10u);
+        out[0] = (char)('0' + kib / 10u);
+        out[1] = (char)('0' + kib % 10u);
+        memcpy(out + 2, "K", 2u);
+        return;
+    }
     out[0] = (char)('0' + tenths / 10u);
     out[1] = '.';
     out[2] = (char)('0' + tenths % 10u);
     out[3] = 'K';
-    out[4] = 'B';
-    out[5] = '\0';
+    out[4] = '\0';
 }
 
 /* Human-readable action for an APP_LaunchOverlay / APP_ValidateSlot failure. */
@@ -231,16 +239,45 @@ _Static_assert(APP_MENU_SLOT_COUNT <= APP_SLOT_COUNT,
 _Static_assert(APP_MENU_SLOT_COUNT <= UINT8_MAX,
                "app menu slot indexes exceed uint8_t");
 
+static uint8_t app_find_slot(const uint8_t slots[APP_MENU_SLOT_COUNT],
+                             uint8_t count, uint8_t slot);
+
 static uint8_t app_scan_slots(uint8_t slots[APP_MENU_SLOT_COUNT])
 {
-    uint8_t count = 0u;
+    memset(slots, APP_ORDER_NONE, APP_MENU_SLOT_COUNT);
+
+    /* First place every valid persistent order. A duplicate keeps the lower
+     * physical slot; the second pass appends the other app deterministically. */
     for (uint8_t slot = 0; slot < APP_MENU_SLOT_COUNT; slot++)
     {
         app_header_t hdr;
         if (APP_SlotInfo(slot, &hdr) == APP_OK &&
             (hdr.flags & APP_FLAG_COMMITTED))
-            slots[count++] = slot;
+        {
+            const uint8_t order = APP_SlotOrder(slot);
+            if (order < APP_MENU_SLOT_COUNT && slots[order] == APP_ORDER_NONE)
+                slots[order] = slot;
+        }
     }
+
+    for (uint8_t slot = 0; slot < APP_MENU_SLOT_COUNT; slot++)
+    {
+        app_header_t hdr;
+        if (APP_SlotInfo(slot, &hdr) != APP_OK ||
+            !(hdr.flags & APP_FLAG_COMMITTED) ||
+            app_find_slot(slots, APP_MENU_SLOT_COUNT, slot) < APP_MENU_SLOT_COUNT)
+            continue;
+        uint8_t free_order = 0u;
+        while (free_order < APP_MENU_SLOT_COUNT && slots[free_order] != APP_ORDER_NONE)
+            free_order++;
+        if (free_order < APP_MENU_SLOT_COUNT)
+            slots[free_order] = slot;
+    }
+
+    uint8_t count = 0u;
+    for (uint8_t order = 0u; order < APP_MENU_SLOT_COUNT; order++)
+        if (slots[order] != APP_ORDER_NONE)
+            slots[count++] = slots[order];
     return count;
 }
 
@@ -269,9 +306,8 @@ void APP_MenuOpen(uint8_t run_slot)
     gKeyReading1 = KEY_INVALID;
 #endif
 
-    /* Apps are installed from UV Studio (0x073x) into physical slots 0..N-1.
-     * The radio is a launcher, so list only committed apps while preserving
-     * their physical slot numbers for diagnostics and host-tool consistency. */
+    /* Physical slots encode storage geometry; the launcher exposes only the
+     * persistent logical order, so classic and big apps form one list. */
     uint8_t installed_slots[APP_MENU_SLOT_COUNT];
     uint8_t slot_revision = APP_SlotRevision();
     uint8_t installed_count = app_scan_slots(installed_slots);
@@ -290,7 +326,8 @@ void APP_MenuOpen(uint8_t run_slot)
     /* Right column: the code size, or the version after KEY_STAR. Kept across
      * menu openings, back to the size at power-on. */
     static bool show_version = false;
-    uint8_t digit = KEY_INVALID;
+    uint16_t digit_value = 0u;
+    uint8_t digit_count = 0u;
     uint32_t digit_tick = 0u;
     APP_WaitKeyRelease();
 
@@ -299,7 +336,7 @@ void APP_MenuOpen(uint8_t run_slot)
         const uint8_t current_revision = APP_SlotRevision();
         if (current_revision != slot_revision)
         {
-            digit = KEY_INVALID;
+            digit_count = 0u;
             const uint8_t previous_index = sel;
             const uint8_t previous_slot = installed_count > 0u
                 ? installed_slots[sel]
@@ -352,15 +389,19 @@ void APP_MenuOpen(uint8_t run_slot)
                  index++)
             {
                 const uint8_t slot = installed_slots[index];
-                const uint8_t visible_number = (uint8_t)(slot + 1u);
+                const uint8_t visible_number = (uint8_t)(index + 1u);
                 const uint8_t fbLine = (uint8_t)(index - top + 1u);
-                char number[3];
-                char name[14];
+                char number[4];
+                /* Keep the final 7-pixel cell entirely before the capsule's
+                 * right edge; UI_PrintStringSmallNormal() does not clip. */
+                char name[APP_NAME_TEXT_MAX + 1u];
                 char size[6];
 
-                number[0] = (char)('0' + visible_number / 10u);
-                number[1] = (char)('0' + visible_number % 10u);
-                number[2] = '\0';
+                /* This is the logical list position, never the physical slot. */
+                number[0] = (char)('0' + visible_number / 100u);
+                number[1] = (char)('0' + visible_number / 10u % 10u);
+                number[2] = (char)('0' + visible_number % 10u);
+                number[3] = '\0';
 
                 UI_PrintStringSmallNormal(number, 2u, 0, fbLine);
                 app_header_t hdr;
@@ -376,7 +417,7 @@ void APP_MenuOpen(uint8_t run_slot)
                 UI_PrintStringSmallNormal(name, APP_NAME_TEXT_X, 0, fbLine);
                 GUI_DisplaySmallest(size,
                                     (uint8_t)(LCD_WIDTH - 2u - strlen(size) * 4u),
-                                    (uint8_t)(fbLine * 8u + 1u), false, true);
+                                    (uint8_t)(fbLine * 8u + 2u), false, true);
 
                 if (index == sel)
                     app_invert_name(fbLine);
@@ -395,7 +436,7 @@ void APP_MenuOpen(uint8_t run_slot)
 run_app:
         run = false;
         if (key > KEY_9)
-            digit = KEY_INVALID;
+            digit_count = 0u;
         if (key == KEY_EXIT)
             return;
 
@@ -404,28 +445,24 @@ run_app:
             case KEY_0 ... KEY_9:
             {
                 const uint32_t now = key_tick;
-                uint8_t index = installed_count;
-                if (digit != KEY_INVALID &&
-                    (uint32_t)(now - digit_tick) < APP_MENU_DIGIT_TIMEOUT)
+                const bool append = digit_count > 0u && digit_count < 3u &&
+                    (uint32_t)(now - digit_tick) < APP_MENU_DIGIT_TIMEOUT;
+                uint16_t number = append
+                    ? (uint16_t)(digit_value * 10u + (uint8_t)key)
+                    : (uint8_t)key;
+                uint8_t count = append ? (uint8_t)(digit_count + 1u) : 1u;
+                if (number > APP_MENU_SLOT_COUNT)
                 {
-                    const uint8_t number = (uint8_t)(digit * 10u + key);
-                    if (number > 0u)
-                        index = app_find_slot(installed_slots, installed_count,
-                                              (uint8_t)(number - 1u));
+                    number = (uint8_t)key;
+                    count = 1u;
                 }
-                if (index < installed_count)
-                    digit = KEY_INVALID;  /* A successful pair is complete. */
-                else
-                {
-                    if (key != KEY_0)
-                        index = app_find_slot(installed_slots, installed_count,
-                                              (uint8_t)(key - KEY_1));
-                    /* Even an empty single-digit slot can prefix an installed pair. */
-                    digit = (uint8_t)key;
-                    digit_tick = now;
-                }
-                if (index < installed_count)
-                    sel = index;
+                digit_value = number;
+                digit_count = count;
+                digit_tick = now;
+                if (number > 0u && number <= installed_count)
+                    sel = (uint8_t)(number - 1u);
+                if (digit_count >= 3u || number * 10u > installed_count)
+                    digit_count = 0u;
                 break;
             }
             case KEY_UP:

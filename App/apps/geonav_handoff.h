@@ -42,7 +42,8 @@ _Static_assert(sizeof(geonav_handoff_t) == APP_HANDOFF_MAX &&
                    offsetof(type, hs_ms) + sizeof(((type *)0)->hs_ms) <= APP_HANDOFF_MAX && \
                    offsetof(type, hdg) + sizeof(((type *)0)->hdg) <= APP_HANDOFF_MAX && \
                    offsetof(type, flags) == offsetof(geonav_handoff_t, flags) && \
-                   SONDE_HAS_POS == GEONAV_HAS_POS && SONDE_HAS_ALT == GEONAV_HAS_ALT, \
+                   (unsigned)SONDE_HAS_POS == (unsigned)GEONAV_HAS_POS && \
+                   (unsigned)SONDE_HAS_ALT == (unsigned)GEONAV_HAS_ALT, \
                    "sonde_info_t prefix must match the GeoNav handoff")
 
 #endif

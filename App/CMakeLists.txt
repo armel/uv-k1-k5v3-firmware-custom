@@ -259,6 +259,9 @@ enable_feature(ENABLE_FEAT_F4HWN_RXTX_LOG
 )
 enable_feature(ENABLE_FEAT_F4HWN_FOXHUNT)
 enable_feature(ENABLE_FEAT_F4HWN_BEACON)
+enable_feature(ENABLE_FEAT_F4HWN_APRS
+    app/aprs.c
+)
 if(ENABLE_FEAT_F4HWN_FOXHUNT OR ENABLE_FEAT_F4HWN_BEACON)
     target_sources(App INTERFACE app/foxhunt.c)
 endif()

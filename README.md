@@ -152,25 +152,30 @@ main screen instead, hold `EXIT` while switching the radio on. A newly flashed
 firmware always starts on the main screen, so that UV Studio can write its
 assets.
 
-Fusion can store up to 64 applications from the current collection of 44 in
-external Flash. Each app is loaded into a dedicated 4 KiB RAM overlay only
-while it is running, while larger read-only assets such as text, fonts, bitmaps
-and lookup tables remain in external Flash.
+Fusion can store up to 80 applications from the current collection of 51 in
+external Flash: 64 in 4 KiB slots and 16 in 16 KiB big slots. Each app is
+loaded into a dedicated 4 KiB RAM overlay only while it is running, while larger
+read-only assets such as text, fonts, bitmaps and lookup tables remain in
+external Flash. A paged app (Spectrum, Sonde) keeps up to 12 KiB of code in a
+big slot and loads it part by part.
 
 The current app collection includes:
 
-- radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum3D
-  and ToneCall,
+- radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum,
+  Spectrum3D and ToneCall,
 - digital and signal apps: ACARS RX, AIS RX, ATIS RX, ATIS DSC RX, APRS RX,
   APRS TX, APRS Edit, APRS DIGI, KISS TNC, CW Decode, CW Keyer, CW Mem,
-  CW Mem Edit, CW Trainer, CW USB, SSTV, POCSAG RX, Sonde M10, Sonde M20, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
+  CW Mem Edit, CW QSO Auto, CW Trainer, CW USB, SSTV, POCSAG RX, Sonde (M10,
+  M20, MRZ and RS41 in one paged app), Sonde M10, Sonde M20, Sonde MRZ,
+  Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
 - tools and diagnostics: ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
   System Info and Flash Map,
 - games and demos: Breakout, Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll,
   Snake, Sokoban, Space Impact and Tetris.
 
 APRS RX receives AX.25 UI frames using Bell 202 AFSK at 1200 baud, displays
-common position formats and Mic-E data, and keeps a five-frame history. APRS TX
+common position formats and Mic-E data, and browses the firmware's APRS log
+(below). APRS TX
 uses an editable callsign (with boot-message fallback) and transmits a position beacon; its companion
 APRS Edit app edits the callsign, SSID, digipeater path, position, symbol and
 89-character comment.
@@ -181,6 +186,18 @@ path-independent duplicate suppression and channel-busy protection.
 KISS TNC makes the radio the TNC of APRSdroid (or any KISS client) over the
 USB-C cable: the phone runs the APRS application, the radio demodulates and
 transmits.
+
+Fusion decodes APRS in the firmware itself, on the current VFO, and keeps
+every frame in an APRS log in the external flash (8 KiB, about a hundred
+frames, the oldest dropped first), which survives a switch-off. Turn `AprsRx`
+on in the Radio menu to decode in the background from power-on, while the radio
+is used normally; it is off by default because listening keeps the radio out of
+power save. The APRS RX app shows the log and keeps decoding while it is open,
+`AprsRx` on or off; the `APRS` side-key action opens it. The frames received
+since APRS RX was last open show as a count (up to 99) in the status bar, in
+the slot of the key-lock, F, mute and light icons while none of them is shown;
+opening APRS RX clears it. Background decoding pauses while another overlay app
+runs.
 
 ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
 channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus
@@ -237,6 +254,8 @@ To write your own app and share it through UV Studio's Community tab, see
 
 ### Spectrum analyzer
 
+- In Fusion, the analyzer is the Spectrum overlay app (paged, in a big slot):
+  install it from UV Studio, and `F+5` opens it.
 - Channel names displayed in the spectrum view.
 - Persistent spectrum settings.
 - Faster and smoother spectrum rendering.
@@ -439,7 +458,8 @@ the receiving radio must be restarted after a successful Flash clone.
   - RF Log,
   - Fox Hunt,
   - Beacon,
-  - ToneCall (launches the ToneCall overlay app).
+  - ToneCall (launches the ToneCall overlay app),
+  - APRS (Fusion: launches the APRS RX overlay app on the APRS log).
 
 ### Reliability and optimization
 

@@ -172,6 +172,12 @@ usual flash tool.
 test/run_tests.sh
 ```
 
+## Paged Sonde app
+
+The paged **Sonde** app (`../sonde`) includes `decm20.c` as is, with the
+three other decoders: a change to the decoder applies to both apps, and
+its host tests cover both.
+
 ## Version
 
 `APP_VER` in `build.sh` is bumped for every build that goes on a radio and is

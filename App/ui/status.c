@@ -24,6 +24,9 @@
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "app/fm.h"
 #endif
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    #include "app/aprs.h"
+#endif
 #include "app/scanner.h"
 #include "bitmaps.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
@@ -359,6 +362,23 @@ void UI_DisplayStatus()
     else if (gChargingWithTypeC) {
         src = BITMAP_USB_C;
         size = sizeof(BITMAP_USB_C);
+    }
+    #endif
+    #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    else {
+        // APRS frames received since APRS RX was last open, last in priority:
+        // a capsule as wide as the F icon (x + 1 to x + 9), the count centred
+        // in the smallest font (3 px a digit, 1 px between: 3 or 7 px).
+        const uint8_t unread = APRS_Unread();
+        if (unread) {
+            sprintf(str, "%u", unread);
+            const uint8_t w = (uint8_t)(4u * strlen(str) - 1u);
+            GUI_DisplaySmallest(str, (uint8_t)(x + 1u + (9u - w) / 2u), 1, true, true);
+            line[x + 1u] ^= 0x3E;
+            for (unsigned int i = x + 2u; i < x + 9u; i++)
+                line[i] ^= 0x7F;
+            line[x + 9u] ^= 0x3E;
+        }
     }
     #endif
 

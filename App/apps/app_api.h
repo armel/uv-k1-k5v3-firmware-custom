@@ -55,9 +55,17 @@
  *      (deferred update of the current VFO)
  *   4  mr: memory-channel query, scan-list name and deferred selection;
  *      tx_power (the PA setting of the app's own transmissions);
- *      gps_position: fresh position supplied by a connected K5Viewer host */
+ *      gps_position: fresh position supplied by a connected K5Viewer host
+ *   5  leaf_load: paged apps (APP_FLAG_PAGED), whose code is a resident root
+ *      plus leaves copied on demand into a window of the overlay, up to
+ *      12 KiB of code in a 16 KiB slot; radio_ctl: model-specific radio
+ *      operations, Spectrum's RX state and settled raw-RSSI sample included;
+ *      rec_log: a record log kept in the free sectors of the app's big slot,
+ *      written while the app runs (the sector cache is not used); aprs_ctl:
+ *      the resident APRS RX demodulator and its log of the frames received,
+ *      in the background or while the app runs (APRS RX) */
 #define APP_ABI_MAJOR  1u
-#define APP_API_LEVEL  4u
+#define APP_API_LEVEL  5u
 
 /* App name length in app_header_t, the name handoff() takes (API level 3). */
 #define APP_NAME_LEN    16
@@ -76,6 +84,15 @@
 #define APP_API_MEMORY 4u
 /* Minimum API level for the live K5Viewer GPS service. */
 #define APP_API_GPS    4u
+/* Minimum API level of a paged app (leaf_load, APP_FLAG_PAGED). */
+#define APP_API_LEAVES 5u
+/* Minimum API level for the model-specific radio operations (radio_ctl). */
+#define APP_API_RADIO  5u
+/* API level of the record log (rec_log). An app that keeps working without
+ * it checks api_level at run time and keeps its own minimum. */
+#define APP_API_LOG    5u
+/* API level of the resident APRS RX service (aprs_ctl). */
+#define APP_API_APRS   5u
 
 /* KEY codes mirrored from driver/keyboard.h (enum KEY_Code_e). Kept in sync by
  * value so the app stays independent of the firmware headers. */
@@ -116,6 +133,45 @@ typedef struct {
 
 _Static_assert(sizeof(app_gps_position_t) == 8u,
                "app GPS position layout must stay stable");
+
+/* Model/build-dependent radio information used by API level 5 applications.
+ * Frequencies are in the firmware's 10 Hz units. */
+typedef struct {
+    uint32_t scan_start;       /* active scan-range lower bound, 0 if none */
+    uint32_t scan_stop;        /* active scan-range upper bound, 0 if none */
+    uint32_t f_min;            /* first frequency-band lower bound         */
+    uint32_t f_max;            /* last frequency-band upper bound          */
+    int8_t   dbm_corr;         /* selected RX VFO's RSSI correction, dB    */
+    uint8_t  modulation;       /* selected VFO modulation                  */
+    uint8_t  modulation_count; /* exclusive upper bound                    */
+    uint8_t  backlight_time;   /* resident BLTime setting                  */
+} app_radio_info_t;
+
+_Static_assert(sizeof(app_radio_info_t) == 20u,
+               "app radio information layout must stay stable");
+
+/* radio_ctl operations (API level 5, APP_API_RADIO). A successful operation
+ * returns 0; unsupported operations or invalid arguments return
+ * APP_RADIO_ERROR. */
+enum {
+    APP_RADIO_INFO       = 0, /* out: app_radio_info_t *                  */
+    APP_RADIO_RX_PATH    = 1, /* arg: frequency, selects cached LNA path  */
+    APP_RADIO_MODULATION = 2, /* arg: modulation index                    */
+    APP_RADIO_AGC        = 3, /* arg bits: LISTEN_AM, DISABLE              */
+    APP_RADIO_FILTER     = 4, /* arg bits: bandwidth, WEAK                 */
+    APP_RADIO_BRIGHTNESS = 5, /* arg: 0 resident minimum, nonzero maximum  */
+    APP_RADIO_SPECTRUM_RX = 6, /* arg: APP_RADIO_SPECTRUM_* packed state   */
+    APP_RADIO_RSSI_SAMPLE = 7, /* out: uint16_t *, settled raw RSSI        */
+};
+#define APP_RADIO_AGC_LISTEN_AM 0x01u
+#define APP_RADIO_AGC_DISABLE   0x02u
+#define APP_RADIO_FILTER_BW_MASK 0xFFu
+#define APP_RADIO_FILTER_WEAK   0x100u
+#define APP_RADIO_SPECTRUM_ON          0x00000001u
+#define APP_RADIO_SPECTRUM_AGC_DISABLE 0x00000002u
+#define APP_RADIO_SPECTRUM_STEP_SHIFT  8u
+#define APP_RADIO_SPECTRUM_BW_SHIFT    16u
+#define APP_RADIO_ERROR         (-1)
 
 /* Broadcast FM shared state (mirrors gEeprom.FM_*), read/written via fm_state. */
 #define APP_FM_CH_MAX 48
@@ -174,6 +230,61 @@ enum {
 #define APP_MR_EVERY (APP_MR_LISTS + 1u)
 #define APP_MR_INVALID (-1)
 
+/* Record log operations and results (API level 5, rec_log below). */
+enum {
+    APP_LOG_OPEN  = 0, /* arg: record bytes, | APP_LOG_LEN_AT(offset) for
+                          records of their own length; rec: the app's
+                          app_log_queue_t, or NULL                             */
+    APP_LOG_COUNT = 1, /* records held: the queue's, then the log's           */
+    APP_LOG_READ  = 2, /* arg: 0 = newest .. count - 1; rec receives it        */
+    APP_LOG_FLUSH = 3, /* the queue to the log, oldest first                   */
+    APP_LOG_CLEAR = 4, /* empty the queue, erase the log                       */
+};
+#define APP_LOG_REC_MAX     252u     /* largest record, bytes: a multiple of 4
+                                        that a start word's low byte holds     */
+/* OPEN: byte `off` of a record counts the bytes that follow it; the log keeps
+ * the record up to there and those bytes (rounded up to 4, within the
+ * record), so that a short record takes little flash. */
+#define APP_LOG_LEN_AT(off) (((uint32_t)(off) + 1u) << 16)
+#define APP_LOG_THIS_BOOT   0x100    /* READ: added when the record was
+                                        written since this power-on, so that
+                                        ticks_ms values in it still hold       */
+#define APP_LOG_NO_AREA     (-1)     /* OPEN: no free sector for a log (the
+                                        queue still works)                     */
+#define APP_LOG_BAD_ARG     (-2)     /* size out of range, READ past the oldest */
+#define APP_LOG_LOST        (-3)     /* READ: that record was never completed   */
+
+/* The records an app keeps in its own RAM, newest first, that the record log
+ * shows before its own and that FLUSH moves to it (API level 5). The app owns
+ * both: it adds records (and may change them) as it likes; FLUSH appends
+ * rec[*count - 1], then decrements *count, and so on. Both must stay valid
+ * until app_main() returns. */
+typedef struct {
+    void *const *rec;     /* rec[0] the newest; each points to a record      */
+    uint8_t     *count;   /* records in the queue                            */
+} app_log_queue_t;
+
+/* Resident APRS RX operations (API level 5, aprs_ctl below). */
+enum {
+    APP_APRS_POLL  = 0, /* runs the demodulator, starting RX first if needed;
+                           returns the frames logged since power-on            */
+    APP_APRS_BUSY  = 1, /* 1 while a slicer is inside a preamble or a frame    */
+    APP_APRS_COUNT = 2, /* frames held in the log                             */
+    APP_APRS_READ  = 3, /* arg: 0 = newest .. count - 1; out: app_aprs_frame_t */
+    APP_APRS_CLEAR = 4, /* erases the log (two sector erases)                 */
+};
+#define APP_APRS_ERROR      (-1)
+#define APP_APRS_FRAME_MAX  330u   /* 10 addresses + control + PID + 256 info + FCS */
+
+/* One frame of the log, as AX.25 sent it (the FCS included). */
+typedef struct {
+    uint16_t len;      /* bytes in buf; 0 when READ fails                     */
+    int16_t  rssi;     /* dBm at the end of the frame                         */
+    uint8_t  buf[APP_APRS_FRAME_MAX];
+} app_aprs_frame_t;
+_Static_assert(sizeof(app_aprs_frame_t) == 334u,
+               "app APRS frame layout must stay stable");
+
 _Static_assert(sizeof(app_beam_channel_t) == 44u,
                "BEAM ABI/wire channel layout changed");
 
@@ -190,7 +301,9 @@ enum {
  * flash while app_main() is running: a read-modify-write would overwrite the
  * executing app.  Services such as cfg_save, fm_commit and beam_save must only
  * stage resident RAM state; APP_LaunchOverlay commits it after app_main()
- * returns.
+ * returns. The one exception is rec_log (API level 5): it erases and programs
+ * the free sectors of the running app's own big slot directly, a program or
+ * an erase at a time, and never goes through the sector cache.
  *
  * RESUME: the radio has no soft power-off, so it may be switched off while an
  * app runs. The loader logs the running app and each config cfg_save stages
@@ -527,6 +640,91 @@ typedef struct app_api {
      * persisted: applications keep their own stored position as fallback. */
     bool     (*gps_position)(app_gps_position_t *out);
 
+    /* ---- API level 5: paged apps (APP_FLAG_PAGED) ----
+     * A paged app is a resident root, loaded at launch like any app, plus
+     * leaves: code and read-only data linked at one fixed window of the
+     * overlay (an ld OVERLAY with NOCROSSREFS), of which one at a time is
+     * there.  leaf_load copies leaf id into the window, unless it already is,
+     * and checks its CRC; only then may the root call into that leaf.
+     *
+     * Returns false, the window then holding no usable leaf, for an unknown
+     * leaf, a CRC error, an app that is not paged, or a call from code that
+     * runs in the window: a leaf never loads another one (that would pull the
+     * code from under it), it returns to the root, which loads the next.
+     * Leaves may call the root and the API, never another leaf; their writable
+     * data lives in the root (the linker script keeps .data/.bss there).
+     * The copy and CRC cost a millisecond or two per KiB (Paged Demo shows
+     * the measured time). */
+    bool     (*leaf_load)(uint8_t id);
+
+    /* ---- API level 5: model-specific radio operations ----
+     * Model/build-dependent radio operations needed by paged RF apps. This
+     * multiplexed service keeps driver types out of the stable ABI and, for
+     * RX_PATH, updates the resident REG_33 GPIO mirror rather than letting an
+     * app write the register behind the driver's back. */
+    int32_t  (*radio_ctl)(uint8_t op, uint32_t arg, void *out);
+
+    /* ---- API level 5: record log (APP_LOG_* above) ----
+     * Fixed-size records kept in the flash of the app's own slot, in the
+     * sectors its code leaves free, two at most: a big slot (16 KiB: a 4 KiB
+     * header sector and a 12 KiB code area) leaves two for an app of 4 KiB at
+     * most, one for a paged app of 8 KiB at most. A classic slot leaves none:
+     * an app that fits one is packed with --big-slot (APP_FLAG_BIG_SLOT,
+     * app_overlay.h) for installers to give it a big slot when one is free.
+     * The log
+     * survives EXIT and a switch-off; installing or updating the app erases
+     * it with the slot.
+     *
+     * In front of it, the app's queue (app_log_queue_t): its own history in
+     * RAM, as an app keeps one anyway. COUNT and READ give the queue's records
+     * then the log's, newest first, so the app reads every record the same
+     * way, and FLUSH moves the queue to the log when the app chooses (once
+     * nothing will change the records any more). Without a log (a classic
+     * slot), the queue is all there is: FLUSH leaves it as it is, and the app
+     * keeps the history it had in RAM.
+     *
+     * OPEN once at launch, with the record size (1..APP_LOG_REC_MAX), plus
+     * APP_LOG_LEN_AT(offset) when a byte of the record counts the bytes that
+     * follow it (a text and its length, last), and the queue (or NULL). OPEN
+     * reads the log (a few ms) and returns the records held, or
+     * APP_LOG_NO_AREA without a log (the queue is set all the same). In flash
+     * a record takes the bytes kept, rounded up to 4, plus 8: a 4 KiB sector
+     * holds 4092 bytes of them. The newest records replace the oldest, a
+     * sector at a time: when the next record does not fit in the newest
+     * sector, it erases the other one (35 ms typically, 300 ms at worst),
+     * dropping the records it held; with one sector, it erases that one. FLUSH
+     * may do it: call FLUSH when such a pause costs nothing. Otherwise a
+     * record is three page programs (about 1.5 ms). READ walks the sector to
+     * the record (a read of 4 bytes per record before it, a few ms at worst)
+     * and returns the bytes kept (the record size for the queue's records),
+     * plus APP_LOG_THIS_BOOT (always set for the queue's records); rec gets
+     * zeros past them, and zeros only when READ fails. COUNT, FLUSH and CLEAR
+     * return the records then held. A switch-off during a write loses that
+     * record only (APP_LOG_LOST); during an erase, the records of that sector,
+     * which were being dropped anyway. CLEAR empties the queue (*count = 0)
+     * and erases the log. */
+    int32_t  (*rec_log)(uint8_t op, uint32_t arg, void *rec);
+    /* ---- API level 5: resident APRS RX (APP_APRS_* above) ----
+     * The firmware decodes APRS itself (app/aprs.c) and keeps every frame in
+     * its APRS log, two sectors of the external flash: in the background when
+     * the AprsRx setting is on, and while an app polls it. The loader stops
+     * RX for every app (the PA4 capture and the RAM of its buffers become the
+     * app's); the first POLL starts it again for this app, on its own: do not
+     * open the PA4 capture (af_capture_*) as well. While RX runs, the stack
+     * must stay above the RX buffers: about 3 KiB below app_main's caller,
+     * where an app that leaves RX off has about 5 KiB.
+     *
+     * POLL drains the samples taken since the previous call (53 ms of them
+     * at most; older ones are lost) through the demodulator; a frame it
+     * completes goes to the log (three page programs, about 1.5 ms, or a
+     * sector erase first, 35 ms typically). Call it at least every 50 ms.
+     * BUSY tells when a frame may be on its way, to keep slow work (the key
+     * scan, a redraw) out of it as long as possible. READ walks the log to
+     * the frame (a few ms at worst). After the app, RX goes on in the
+     * background if AprsRx is on, and stops otherwise. A build without
+     * resident APRS leaves the slot NULL. */
+    int32_t  (*aprs_ctl)(uint8_t op, uint32_t arg, void *out);
+
 } app_api_t;
 
 /* Serial ports and serial_ctl state bits (API level 3). */
@@ -550,7 +748,11 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, mr) == 396u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
-               sizeof(app_api_t) == 408u,
+               offsetof(app_api_t, leaf_load) == 408u &&
+               offsetof(app_api_t, radio_ctl) == 412u &&
+               offsetof(app_api_t, rec_log) == 416u &&
+               offsetof(app_api_t, aprs_ctl) == 420u &&
+               sizeof(app_api_t) == 424u,
                "app_api_t is append-only: every edition shares this layout");
 
 /* Wrap-safe modular ordering for deadlines less than half a cycle-counter

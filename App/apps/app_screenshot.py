@@ -243,6 +243,9 @@ class Emu:
         # A BK4829 FSK modem receiving the scenario's bits from audio_at ms on
         # (1200 bauds), for an app that decodes with the chip's modem.
         self.fsk = scenario["fsk"]() if "fsk" in scenario else None
+        # The firmware's APRS log (aprs_ctl), for an app that browses it:
+        # (ms, frame, dBm), each frame logged at its time.
+        self.aprs_log = scenario["aprs_log"]() if "aprs_log" in scenario else []
 
         elfs = [p for p in glob.glob(os.path.join(app_dir, "*.elf"))]
         if len(elfs) != 1:
@@ -509,6 +512,54 @@ class Emu:
         elif name == "serial_write":
             self.tick(self.r(2) * 0.01)
             self.ret(bool(sc.get("usb_host")))
+        elif name == "rec_log":
+            # The record log as in a classic slot: no flash, the app's RAM
+            # queue alone (app_log_queue_t).
+            op, arg, rec = self.r(0), self.r(1), self.r(2)
+            q = getattr(self, "log_queue", None)
+            n = u.mem_read(q[1], 1)[0] if q else 0
+            rsize = getattr(self, "log_size", 0)
+            if op == 0:                                   # APP_LOG_OPEN
+                self.log_size = arg & 0xFFFF             # | APP_LOG_LEN_AT(off) << 16
+                self.log_queue = struct.unpack("<II", bytes(u.mem_read(rec, 8))) if rec else None
+                self.ret(-1)                              # APP_LOG_NO_AREA
+            elif op == 2:                                 # APP_LOG_READ
+                if q and arg < n:
+                    ptr = struct.unpack("<I", bytes(u.mem_read(q[0] + 4 * arg, 4)))[0]
+                    u.mem_write(rec, bytes(u.mem_read(ptr, rsize)))
+                    self.ret(rsize + 0x100)                # + APP_LOG_THIS_BOOT
+                else:
+                    if rec and rsize:
+                        u.mem_write(rec, bytes(rsize))
+                    self.ret(-2)                          # APP_LOG_BAD_ARG
+            elif op == 4:                                 # APP_LOG_CLEAR
+                if q:
+                    u.mem_write(q[1], b"\0")
+                self.ret(0)
+            elif op in (1, 3):                            # COUNT, FLUSH
+                self.ret(n)
+            else:
+                self.ret(-2)                              # APP_LOG_BAD_ARG
+        elif name == "aprs_ctl":
+            # The resident APRS RX (app/aprs.c): the scenario's log, newest
+            # first, without the demodulator (each POLL drains about 1 ms).
+            op, arg, out = self.r(0), self.r(1), self.r(2)
+            log = [e for e in self.aprs_log if e[0] <= self.T]
+            if op == 0:                                   # APP_APRS_POLL
+                self.tick(1.0)
+                self.ret(len(log))
+            elif op == 2:                                 # APP_APRS_COUNT
+                self.ret(len(log))
+            elif op == 3:                                 # APP_APRS_READ (app_aprs_frame_t)
+                frame, dbm = (log[-1 - arg][1], log[-1 - arg][2]) if arg < len(log) else (b"", 0)
+                if out:
+                    u.mem_write(out, struct.pack("<Hh", len(frame), dbm) + frame[:330].ljust(330, b"\0"))
+                self.ret(len(frame) if frame else -1)    # APP_APRS_ERROR past the oldest
+            elif op == 4:                                 # APP_APRS_CLEAR
+                self.aprs_log = [e for e in self.aprs_log if e[0] > self.T]
+                self.ret(0)
+            else:                                         # APP_APRS_BUSY: never in a frame
+                self.ret(0 if op == 1 else -1)
         elif name == "mr":
             op, index, out = self.r(0), self.r(1), self.r(2)
             chans, lists = sc.get("channels", []), sc.get("lists", [])
@@ -612,17 +663,28 @@ def test_module(app, name):
     return module
 
 
-def aprs_audio():
+def aprs_frames():
     """Three stations on 144.800: a mobile, a digipeater, a fixed station
-    relayed by it."""
-    ax25, rx = test_module("aprsrx", "ax25"), test_module("aprsrx", "model_rx")
-    frames = [ax25.build("F4ABC-9", path=["WIDE1-1"], info="!4851.20N/00221.30E>Mobile UV-K5"),
-              ax25.build("F1ZZZ-10", path=["WIDE2-1"], info="!4847.04N/00206.09E#Digi"),
-              ax25.build("F5XYZ", path=["F1ZZZ-10*", "WIDE2-1"], info="=4855.12N/00218.40E-QRV 145.500")]
+    relayed by it (AX.25 frames, the FCS included)."""
+    ax25 = test_module("aprsrx", "ax25")
+    return [ax25.build("F4ABC-9", path=["WIDE1-1"], info="!4851.20N/00221.30E>Mobile UV-K5"),
+            ax25.build("F1ZZZ-10", path=["WIDE2-1"], info="!4847.04N/00206.09E#Digi"),
+            ax25.build("F5XYZ", path=["F1ZZZ-10*", "WIDE2-1"], info="=4855.12N/00218.40E-QRV 145.500")]
+
+
+def aprs_audio():
+    """The frames of aprs_frames(), as the receiver's audio."""
+    rx = test_module("aprsrx", "model_rx")
     adc = []
-    for k, frame in enumerate(frames):
+    for k, frame in enumerate(aprs_frames()):
         adc += rx.channel(rx.sine_wave(frame), "raw", 300, 0, 0, k + 1, gap_ms=300)
     return adc, rx.FS_ADC
+
+
+def aprs_log():
+    """The firmware's APRS log as APRS RX browses it (aprs_ctl): the frames of
+    aprs_frames(), logged 1.2 s apart from 1 s on (ms, frame, dBm)."""
+    return [(1000.0 + 1200.0 * k, frame, -88 + 3 * k) for k, frame in enumerate(aprs_frames())]
 
 
 def aprs_frame_audio():
@@ -806,7 +868,7 @@ SCENARIOS = {
                      handoff=sonde_meteo("206-1-01234", 63)),
     "sondemrz": dict(shots=[("main", 1500)], rssi=sonde_rssi, freq=40350000, handoff_from="GeoNav",
                      handoff=sonde_meteo("MRZ123456", 63)),
-    "aprsrx": dict(shots=[("main", 5500)], audio=aprs_audio, freq=14480000, rssi=steady_rssi(-88)),
+    "aprsrx": dict(shots=[("main", 5500)], aprs_log=aprs_log, freq=14480000, rssi=steady_rssi(-88)),
     "aisrx": dict(shots=[("main", 3000)], audio=ais_audio, freq=16197500, rssi=steady_rssi(-91)),
     "pocsagrx": dict(shots=[("main", 4500)], fsk=pocsag_fsk, freq=43998750, rssi=steady_rssi(-79)),
     "acarsrx": dict(shots=[("main", 3000)], audio=acars_audio, freq=13152500, rssi=steady_rssi(-94)),

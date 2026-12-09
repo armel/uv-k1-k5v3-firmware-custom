@@ -24,6 +24,9 @@
     #include "app/fm.h"
 #endif
 #include "app/generic.h"
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     #include "app/action.h"
 #endif
@@ -94,6 +97,9 @@ static void MENU_ApplyConfigBank(uint8_t bank)
 
     MB_ApplyBankMapping(bank);
     SETTINGS_InitEEPROM(true);
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    APRS_LoadSetting();   /* AprsRx is per bank, as the other settings */
+#endif
 
     /* These shadows preserve the configured RX mode while scan and Full Watch
      * temporarily alter the live values. They must follow the new bank. */
@@ -290,6 +296,13 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_F_LOCK) - 1;
             break;
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
+            //*pMin = 0;
+            *pMax = 1;
+            break;
+#endif
 
         case MENU_TXP:
             //*pMin = 0;
@@ -870,6 +883,13 @@ void MENU_AcceptSetting(void)
             break;
 #endif
 
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
+            // Saved in its own record and applied now, not through gEeprom.
+            APRS_SetAutoListen(gSubMenuSelection != 0);
+            break;
+#endif
+
         case MENU_F_LOCK: {
             if(gSubMenuSelection == F_LOCK_NONE) { // select 10 times to enable
                 gUnlockAllTxConfCnt++;
@@ -1275,6 +1295,12 @@ void MENU_ShowCurrentSetting(void)
         case MENU_F_LOCK:
             gSubMenuSelection = gSetting_F_LOCK;
             break;
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
+            gSubMenuSelection = gAprsAutoListen;
+            break;
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_200TX:

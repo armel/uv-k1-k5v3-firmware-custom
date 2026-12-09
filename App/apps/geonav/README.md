@@ -22,13 +22,13 @@ altitude.
    GPS to K5Viewer. The stored fields belong to the mutable **APRS TX** profile;
    GeoNav reads the same profile through the configuration proxy and never
    creates a second home-position setting. A live GPS fix is kept in RAM only.
-2. Decode a position in **Sonde RS41**, **Sonde M10**, **Sonde M20** or
-   **Sonde MRZ**, or receive a Mic-E or uncompressed position in **APRS RX**.
+2. Decode a position in **Sonde**, **Sonde RS41**, **Sonde M10**, **Sonde M20**
+   or **Sonde MRZ**, or receive a Mic-E or uncompressed position in **APRS RX**.
    Opened from the menu, GeoNav shows `NO TARGET` / `From Sonde/APRS RX`.
 3. Press `MENU` in the receiver application to open GeoNav.
 4. Press `EXIT` in GeoNav to return to that receiver application.
 
 Only one overlay runs at a time, so GeoNav displays the handed-off snapshot;
 the receiver resumes when GeoNav returns to it. GeoNav hands the source message
-back on `EXIT`, so a sonde application shows its last frame again. APRS RX keeps
-its history in stack RAM, so it resumes with an empty history.
+back on `EXIT`, so a sonde application shows its last frame again. APRS RX
+reads its frames from the firmware's APRS log, so it resumes on the newest one.
