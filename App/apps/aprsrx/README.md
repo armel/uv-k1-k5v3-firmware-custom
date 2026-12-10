@@ -6,9 +6,9 @@ the demodulator and the store are the firmware's: it decodes in
 `app/aprs.c` and keeps every frame in its APRS log in the external flash, in
 the background when the `AprsRx` setting is on and while this app runs. The
 app polls the decoder and browses the log (`aprs_ctl`). Out of the app, the
-firmware's status bar counts the frames received since it was last open (up to
-99, in the key-lock / F / mute / light slot when that slot is free); opening
-the app clears the count.
+firmware's status bar counts the frames received since it was last open and
+still in the log (up to 99, in the key-lock / F / mute / light slot when that
+slot is free); opening the app clears the count.
 
 Status:
 
@@ -48,11 +48,13 @@ on noise, in the model), and after 3 s of busy at the latest. The firmware
 samples PA4 from a 9.6 kHz interrupt into a 53 ms ring, which the app drains at
 every poll. The screen is redrawn after a new frame, a key, or every 5 s.
 
-The firmware's APRS log holds two 4 KiB sectors of frames (about a hundred,
-the FCS included), newest first; when the newest sector is full, the oldest
-sector is erased for the next frames. It survives `EXIT` and a switch-off. The
-app keeps only the frame shown in RAM and reads the others from the log as you
-browse. The screen shows one frame at a time: its
+The firmware's APRS log holds two 4 KiB sectors of frames, the FCS included,
+newest first: 39 frames of 100 bytes fill a sector, so it keeps 40 to 80 of
+them. When the newest sector is full, the oldest sector is erased for the next
+frames, and the status bar count falls with it: it never exceeds the frames the
+log still holds. It survives `EXIT` and a switch-off. The app keeps only the
+frame shown in RAM and reads the others from the log as you browse. The screen
+shows one frame at a time: its
 callsign in the large bold font, fixed on line 0, and its body scrolled under it
 (y = 8 to 30). At the right of the callsign, a capsule tells which frame is
 shown: `2/87`, the second newest of 87 in the log (`1` is the newest). A new

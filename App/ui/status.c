@@ -366,7 +366,8 @@ void UI_DisplayStatus()
     #endif
     #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     else {
-        // APRS frames received since APRS RX was last open, last in priority:
+        // APRS frames received since APRS RX was last open and still in the
+        // log, last in priority:
         // a capsule as wide as the F icon (x + 1 to x + 9), the count centred
         // in the smallest font (3 px a digit, 1 px between: 3 or 7 px).
         const uint8_t unread = APRS_Unread();

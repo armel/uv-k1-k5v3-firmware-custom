@@ -731,11 +731,17 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
 
 uint8_t APRS_Unread(void)
 {
-    const uint16_t n = (uint16_t)(s_rx - s_seen);
+    uint16_t n = (uint16_t)(s_rx - s_seen);
     /* Only with APRS RX installed: it alone reads them, and clears the count.
      * Looked up after n, so a status redraw with nothing unread costs nothing. */
     if (!n || !APP_OverlayShortcutInstalled(APP_SHORTCUT_APRS))
         return 0;
+    /* Only those still in the log: an erase drops the oldest sector to make
+     * room, and APRS RX cannot show them any more. The count never exceeds
+     * the n of APRS RX's "1/n", and falls with the log when it overflows. */
+    const uint16_t held = (uint16_t)(s_log.count + s_log.count_old);
+    if (n > held)
+        n = held;
     return n > 99u ? 99u : (uint8_t)n;
 }
 #endif

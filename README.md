@@ -187,17 +187,17 @@ KISS TNC makes the radio the TNC of APRSdroid (or any KISS client) over the
 USB-C cable: the phone runs the APRS application, the radio demodulates and
 transmits.
 
-Fusion decodes APRS in the firmware itself, on the current VFO, and keeps
-every frame in an APRS log in the external flash (8 KiB, about a hundred
-frames, the oldest dropped first), which survives a switch-off. Turn `AprsRx`
+Fusion decodes APRS in the firmware itself, on the current VFO, and keeps every
+frame in an APRS log in the external flash (8 KiB, 40 to 80 frames of the usual
+100 bytes, the oldest dropped first), which survives a switch-off. Turn `AprsRx`
 on in the Radio menu to decode in the background from power-on, while the radio
 is used normally; it is off by default because listening keeps the radio out of
 power save. The APRS RX app shows the log and keeps decoding while it is open,
 `AprsRx` on or off; the `APRS` side-key action opens it. The frames received
-since APRS RX was last open show as a count (up to 99) in the status bar, in
-the slot of the key-lock, F, mute and light icons while none of them is shown;
-opening APRS RX clears it. Background decoding pauses while another overlay app
-runs.
+since APRS RX was last open and still in the log show as a count (up to 99) in
+the status bar, in the slot of the key-lock, F, mute and light icons while none
+of them is shown; opening APRS RX clears it. Background decoding pauses while
+another overlay app runs.
 
 ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
 channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus

@@ -35,8 +35,9 @@ bool APRS_AdcYield(void);    /* mask the sampler + free ADC ch8 for a battery re
 void APRS_AdcResume(void);   /* re-arm ch4 sampling after a battery read */
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out);   /* the aprs_ctl service */
-uint8_t APRS_Unread(void);   /* frames logged since APRS RX last polled, 99 at most;
-                                0 without APRS RX installed (status bar) */
+uint8_t APRS_Unread(void);   /* frames logged since APRS RX last polled and still in
+                                the log, 99 at most; 0 without APRS RX installed
+                                (status bar) */
 #endif
 void ACTION_Aprs(void);      /* side-key action wrapper, defined in action.c */
 
