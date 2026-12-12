@@ -175,24 +175,26 @@ void SETTINGS_InitEEPROM(void)
 
     //
     // Version check
-    // Read stored version from EEPROM and compare with VERSION_STRING_2
+    // Read stored version from EEPROM and compare with BRASS_VERSION (our release, not
+    // the Fusion version: a Brass-only release or a Fusion<->Brass swap must
+    // still count as a firmware change)
     // 
     {
         char storedVersion[16] = {0};
         PY25Q16_ReadBuffer(0x00A160, storedVersion, sizeof(storedVersion));
 
         // Compare with current version
-        if (strncmp(storedVersion, VERSION_STRING_2, sizeof(storedVersion)) != 0)
+        if (strncmp(storedVersion, BRASS_VERSION, sizeof(storedVersion)) != 0)
         {
             // Different version: new install or firmware update
 
             // 1. Write new version to EEPROM
             // Use sizeof(newVersion) - 1 to always leave room for null terminator.
-            // VERSION_STRING_2 > 15 chars can corrupt the flash sector (the write
+            // BRASS_VERSION > 15 chars can corrupt the flash sector (the write
             // programs the full 4K sector and an unterminated string leaves garbage
             // in adjacent bytes that aliases onto other settings on re-read).
             char newVersion[16] = {0};
-            strncpy(newVersion, VERSION_STRING_2, sizeof(newVersion) - 1);
+            strncpy(newVersion, BRASS_VERSION, sizeof(newVersion) - 1);
             PY25Q16_WriteBuffer(0x00A160, newVersion, sizeof(newVersion), false);
 
             // 2. Reset sensitive parameters (MENU_LOCK, etc.)

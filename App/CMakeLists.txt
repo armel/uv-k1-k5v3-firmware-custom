@@ -64,6 +64,7 @@ macro(enable_feature feature)
 endmacro()
 
 # compile options (see README.md for descriptions)
+# HELLO_VERSION is used for UV Studio so cal dump works right
 
 if(ENABLE_FEAT_F4HWN)
     target_compile_definitions(App INTERFACE 
@@ -72,6 +73,8 @@ if(ENABLE_FEAT_F4HWN)
         "VERSION_STRING_1=\"${VERSION_STRING_1}\""
         "VERSION_STRING_2=\"${VERSION_STRING_2}\""
         "DISPLAY_VERSION_STRING_2=\"${DISPLAY_VERSION_STRING_2}\""
+        "BRASS_VERSION=\"${BRASS_VERSION}\""
+        "HELLO_VERSION_STRING=\"${HELLO_VERSION_STRING}\""
         "EDITION_STRING=\"${EDITION_STRING}\""
         ALERT_TOT=10
     )

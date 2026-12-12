@@ -1361,12 +1361,13 @@ def _check_upload_target(serport, firmware):
     the module cannot assume the radio in front of it is the one the image came
     from - it has to ask, before the first write.
     """
-    # 1. Right firmware family? The handshake string is AUTHOR_STRING_2 plus
-    #    VERSION_STRING_2 from the firmware's version.c. Our tree sets
-    #    AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion sets it to
-    #    F4HWN. Locally built firmware reports a bare "Brass " because only the
-    #    release workflow injects a tag, so match on the prefix alone. NR7Y
-    #    passes here so a v1.x radio gets gate 2's "update the firmware" error.
+    # 1. Right firmware family? The handshake string is HELLO_VERSION_STRING
+    #    from the firmware's version.c: AUTHOR_STRING_2, '@', and the Fusion
+    #    base version host tools key on (e.g. "Brass @ v7.0.0"). Before that
+    #    split it was "Brass <tag>", or a bare "Brass " for local builds. Our
+    #    tree sets AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion
+    #    sets it to F4HWN. Match on the prefix alone. NR7Y passes here so a
+    #    v1.x radio gets gate 2's "update the firmware" error.
     if not (firmware or "").startswith(("Brass", "NR7Y")):
         raise errors.RadioError(
             "This module only programs Brass CW firmware.\n"
@@ -1855,7 +1856,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
     def _eeprom_version_string(self):
         """Firmware version recorded in the image itself, or "" if absent.
 
-        The firmware stamps VERSION_STRING_2 into the EEPROM at boot (see
+        The firmware stamps BRASS_VERSION (VERSION_STRING_2 before the
+        hello/display split) into the EEPROM at boot (see
         SETTINGS_InitEEPROM in settings.c), so unlike FIRMWARE_VERSION - which
         is only set during a live download - this travels with a saved .img and
         can be read with no radio attached.
@@ -1874,6 +1876,26 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                 break
             out.append(ch)
         return ''.join(out).strip()
+
+    def _firmware_label(self):
+        """Human-readable firmware version, or "" when nothing is known.
+
+        The live UART hello reports the Fusion base for host tools ("Brass @
+        v7.0.0"); our own release is the 0xA160 stamp. Combine them as
+        "Brass v2.1 on F4HWN v7.0.0". Firmware from before the split reports
+        "Brass v2.0" in the hello, which is shown as is.
+        """
+        live = self.FIRMWARE_VERSION or ""
+        img = self._eeprom_version_string()
+        if live:
+            if "@" in live and img:
+                author, _, fusion = live.partition("@")
+                return "%s %s on F4HWN %s" % (author.strip(), img,
+                                              fusion.strip())
+            return live
+        if img:
+            return "%s (recorded in this image, not read live)" % img
+        return ""
 
     # ---------------------------------------------------------------- mode bits
 
@@ -2580,21 +2602,12 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         _mem = self._memobj
 
 # add menu firmware with version and option display if version 3.0 and up
-        ValFirm = "Firmware : " + self.FIRMWARE_VERSION 
-        Compair1 = "F4HWN v5.0"  
-
-        if self.FIRMWARE_VERSION == "":
-            # No live radio, but the image carries the version the firmware
-            # stamped into EEPROM, so report that rather than nothing.
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                ValFirm = "Firmware : " + _img_version + " (from image)"
-            else:
-                ValFirm = "Firmware : Only when read from the radio "
-      
+        # Live: hello + 0xA160 stamp. No radio: the stamp the image carries.
+        _fw_label = self._firmware_label()
+        if _fw_label:
+            ValFirm = "Firmware : " + _fw_label
         else:
-            FIRMWARE_VERSION_RADIO = self.FIRMWARE_VERSION
-            ValFirm = ValFirm + " Fusion Edition"
+            ValFirm = "Firmware : Only when read from the radio "
   
         radio_firmware = RadioSettingGroup("radio_firmwarebasic", ValFirm)
 # add link for mise a jour information
@@ -3448,15 +3461,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         # ----------------- Driver Info
 
-        if self.FIRMWARE_VERSION == "":
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                firmware = "%s  (recorded in this image, not read live)" % _img_version
-            else:
-                firmware = "To get the firmware version please download " \
-                           "the image from the radio first"
-        else:
-            firmware = self.FIRMWARE_VERSION
+        firmware = self._firmware_label() or \
+            "To get the firmware version please download " \
+            "the image from the radio first"
 
         append_label(roinfo,
                      "=" * 6 + " Firmware F4HWN " + "=" * 300, "=" * 300)

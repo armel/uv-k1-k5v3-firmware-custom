@@ -1266,7 +1266,9 @@ uint8_t MB_BackupInternalToSlot0(mb_progress_fn progress)
     hdr.image_size  = size;
     hdr.image_crc32 = image_crc;
     mb_copy_str(hdr.name, MB_NAME_LEN, EDITION_STRING);
-    mb_copy_str(hdr.fw_version, MB_VERSION_LEN, VERSION_STRING_2);
+    /* Our release, not the Fusion base: this is what the boot menu and UV
+     * Studio slot table show. Nothing gates on it (display only). */
+    mb_copy_str(hdr.fw_version, MB_VERSION_LEN, BRASS_VERSION);
 
     if (!mb_ext_program(base, (const uint8_t *)&hdr, sizeof(hdr)))
         return MB_ERR_SPI;

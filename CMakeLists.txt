@@ -46,15 +46,44 @@ if(ENABLE_FEAT_F4HWN)
     if(NOT VERSION_STRING_1)
         set(VERSION_STRING_1 "v0.22")
     endif()
+    # Two versions, kept apart on purpose:
+    #
+    # VERSION_STRING_2 = the F4HWN Fusion release this tree is merged up to
+    #   (set in the "default" preset, bumped on each upstream merge). It is
+    #   what host tools see in the UART hello: UV Studio picks the calibration
+    #   address, app slot count and UI from its vX.Y.Z.
+    # BRASS_VERSION = our own release (the git tag in the release workflow,
+    #   the short commit for local builds). It is what people see: boot
+    #   screen, SysInf, the 0xA160 EEPROM stamp, multiboot slot headers.
     if(NOT VERSION_STRING_2)
         set(VERSION_STRING_2 "${BUILD_COMMIT}")
     endif()
-    # VERSION_STRING_2 is stored in a 16-byte EEPROM field. Truncate to 15 chars
-    # (leaving room for the null terminator) to prevent flash sector corruption.
-    string(LENGTH "${VERSION_STRING_2}" _ver2_len)
-    if(_ver2_len GREATER 15)
-        string(SUBSTRING "${VERSION_STRING_2}" 0 15 VERSION_STRING_2)
-        message(WARNING "VERSION_STRING_2 truncated to 15 characters: '${VERSION_STRING_2}'")
+    if(NOT BRASS_VERSION)
+        set(BRASS_VERSION "${BUILD_COMMIT}")
+    endif()
+    # BRASS_VERSION is stored in 16-byte flash fields (0xA160 stamp, multiboot
+    # slot header). Truncate to 15 chars (leaving room for the null terminator)
+    # to prevent flash sector corruption.
+    string(LENGTH "${BRASS_VERSION}" _brass_ver_len)
+    if(_brass_ver_len GREATER 15)
+        string(SUBSTRING "${BRASS_VERSION}" 0 15 BRASS_VERSION)
+        message(WARNING "BRASS_VERSION truncated to 15 characters: '${BRASS_VERSION}'")
+    endif()
+    # The UART hello (0x0515) carries a 16-byte version field: author plus the
+    # Fusion version, e.g. "Brass @ v7.0.0". Drop the spaces around '@' if a
+    # longer version needs the room; never truncate, as the vX.Y.Z is the part
+    # host tools need.
+    set(HELLO_VERSION_STRING "")
+    foreach(_sep " @ " "@ " "@")
+        set(_hello "${AUTHOR_STRING_2}${_sep}${VERSION_STRING_2}")
+        string(LENGTH "${_hello}" _hello_len)
+        if(_hello_len LESS_EQUAL 15)
+            set(HELLO_VERSION_STRING "${_hello}")
+            break()
+        endif()
+    endforeach()
+    if(NOT HELLO_VERSION_STRING)
+        message(FATAL_ERROR "UART hello version '${AUTHOR_STRING_2}@${VERSION_STRING_2}' exceeds 15 characters")
     endif()
     if(NOT EDITION_STRING)
         set(EDITION_STRING "Custom")
@@ -63,7 +92,12 @@ if(ENABLE_FEAT_F4HWN)
         set(AUTHOR_STRING "${AUTHOR_STRING_1}+${AUTHOR_STRING_2}")
     endif()
     if(NOT VERSION_STRING)
-        set(VERSION_STRING ${VERSION_STRING_2})
+        # UART boot banner only; no length limit.
+        set(VERSION_STRING "${BRASS_VERSION} @ ${VERSION_STRING_2}")
+    endif()
+    # Boot-screen upstream line, e.g. "F4HWN v7.0.0" (presets opt in).
+    if(SHOW_UPSTREAM_VERSION AND NOT UPSTREAM_STRING)
+        set(UPSTREAM_STRING "F4HWN ${VERSION_STRING_2}")
     endif()
 else()
     if(NOT AUTHOR_STRING)
@@ -84,9 +118,9 @@ if(DEV)
     if(NOT "${TARGET}" STREQUAL "f4hwn.fusion")
         message(FATAL_ERROR "DEV is only supported for the Fusion target")
     endif()
-    set(DISPLAY_VERSION_STRING_2 "${VERSION_STRING_2} Dev")
+    set(DISPLAY_VERSION_STRING_2 "${BRASS_VERSION} Dev")
 else()
-    set(DISPLAY_VERSION_STRING_2 "${VERSION_STRING_2}")
+    set(DISPLAY_VERSION_STRING_2 "${BRASS_VERSION}")
 endif()
 
 message("EXE_NAME = " ${EXE_NAME})

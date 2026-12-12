@@ -6,7 +6,9 @@
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-    const char Version[]         = AUTHOR_STRING_2 " " VERSION_STRING_2;
+    // UART hello (0x0515): author + the Fusion version host tools key on,
+    // e.g. "Brass @ v7.0.0". See CMakeLists.txt for the length rule.
+    const char Version[]         = HELLO_VERSION_STRING;
     const char DisplayVersion[]  = AUTHOR_STRING_2 " " DISPLAY_VERSION_STRING_2;
     const char Edition[]         = EDITION_STRING;
     const char BuildDate[]       = __DATE__;

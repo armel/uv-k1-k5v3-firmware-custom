@@ -22,7 +22,9 @@ jobs:
     - name: Build CW firmware
       run: |
         chmod +x compile-firmware.sh
-        ./compile-firmware.sh CW -DVERSION_STRING_2=${{ github.ref_name }}
+        # The tag is our release (BRASS_VERSION); the Fusion base version that
+        # host tools see comes from VERSION_STRING_2 in CMakePresets.json.
+        ./compile-firmware.sh CW -DBRASS_VERSION=${{ github.ref_name }}
 
     - name: Rename release artifacts
       run: |

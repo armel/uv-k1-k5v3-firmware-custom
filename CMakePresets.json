@@ -188,9 +188,7 @@
             "cacheVariables": {
                 "EDITION_STRING": "Brass",
                 "TARGET": "brass.cw",
-                "VERSION_STRING_1": "v7.0.0",
-                "VERSION_STRING_2": "",
-                "UPSTREAM_STRING": "F4HWN v7.0.0",
+                "SHOW_UPSTREAM_VERSION": true,
                 "ENABLE_FMRADIO": true,
                 "ENABLE_DTMF": false,
                 "ENABLE_SCAN_RANGES": false,
