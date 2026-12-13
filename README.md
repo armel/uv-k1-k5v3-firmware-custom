@@ -6,7 +6,7 @@ Pre-built `.bin` files and the matching CHIRP module are published with every re
 ## ⚠️ Flash with UV Studio, and let it finish all three steps
 
 > [!CAUTION]
-> Releases after v2.0 keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
+> Releases v2.1 and up keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
 >
 > 1. **Flash the firmware** (DFU mode)
 > 2. **Radio restart** (automatic)
@@ -19,10 +19,12 @@ Pre-built `.bin` files and the matching CHIRP module are published with every re
 ## 📖 [**Documentation site →**](https://briand.github.io/cw-firmware-docs/)
 Full menu reference, rework guides and release notes for each version live here.
 
+- **Calibration dump and restore (fixed in v2.1):** on every NR7Y/Brass release for the UV-K1 / UV-K5 V3 up to v2.0, UV Studio and UV Tools read and wrote calibration at the wrong address, because they choose it from the firmware's version number. The radio's real calibration was never touched. A dump made under those releases is not your calibration, so discard it. A restore under them wrote that file over memory channels 481-512 instead of the calibration, so check those channels if you ever did one. From v2.1, dump and restore work correctly. Dumps and restores done under official F4HWN Fusion were always correct.
+
 ## ⚠️ Upgrading from v1.x to v2.0: back up with CHIRP first
 
 > [!IMPORTANT]
-> v2.0 moves to the F4HWN v6.x codebase and restructures where settings are stored: CW settings and macros move to new locations, and key assignments are numbered differently. **The firmware does not migrate your old settings.** The v2.0 CHIRP module does that conversion. If you skip these steps, your channels stay but your CW settings, macros and key assignments go back to their defaults.
+> v2.0 moved to the F4HWN v6.x codebase and restructures where settings are stored: CW settings and macros move to new locations, and key assignments are numbered differently. **The firmware does not migrate your old settings.** The v2.0 CHIRP module does that conversion. If you skip these steps, your channels stay but your CW settings, macros and key assignments go back to their defaults.
 
 To carry your channels and settings over:
 
