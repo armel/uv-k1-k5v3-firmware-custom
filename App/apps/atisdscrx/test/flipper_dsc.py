@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Flipper Zero test transmitter for the ATIS DSC RX app: write Sub-GHz RAW
+"""Flipper Zero test transmitter for the DSC RX app: write Sub-GHz RAW
 files (.sub) that play a DSC call (1200 bauds, 1300 / 2100 Hz) on 433.650 MHz,
 the bench channel of the ATIS RX and APRS RX files. The Flipper cannot reach
 marine channel 70 (156.525 MHz), and must not transmit a DSC call there: a
 false distress alert is an offence. Tune the radio to 433.650 MHz FM, launch
-ATIS DSC RX, press Send.
+DSC RX, press Send.
 
 The square-wave FSK and the .sub format are ATIS RX's
 (atisrx/test/flipper_atis.py). One call per file (0.4 to 0.6 s).

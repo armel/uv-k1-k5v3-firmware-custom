@@ -234,7 +234,7 @@ class Slicer:
 
 
 # Decision weights (1300 Hz : 2100 Hz). The former 2:3, 1:1, 3:2 suit this
-# model, but ADC samples captured on a UV-K1 (ATIS DSC RX shares this front end)
+# model, but ADC samples captured on a UV-K1 (DSC RX shares this front end)
 # put the right decisions around 4:3: 5:4, 4:3 and 7:5 keep 99.5 to 100 % of
 # the bits right, 2:3, 1:1 and 3:2 fall to about 60, 70 and 84 %. On the radio
 # ATIS RX went from 7 sequences in 40 to 39 (issue #705). The model cannot

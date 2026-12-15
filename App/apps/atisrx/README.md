@@ -88,7 +88,7 @@ the end of sequence (127), the digits and the error check must all hold.
 The three slicers decide sign(wa * My * Pb - wb * Mb * Py), each tone magnitude
 over the other tone's peak, with weights 5:4, 4:3 and 7:5. The former 2:3, 1:1
 and 3:2 suit the model, but not a UV-K1's audio: on ADC samples captured on the
-radio during real calls (ATIS DSC RX shares this front end; about 0.16 LSB per
+radio during real calls (DSC RX shares this front end; about 0.16 LSB per
 Hz of deviation, the 2100 Hz tone 1.3 to 3 dB down), only 3:2 gave the right
 bits, at the edge of the good range (84 to 99 %), 1:1 about 70 % and 2:3 about
 60 %, and v0.1 decoded 7 sequences in 40 from a LimeSDR. Around 4:3 every

@@ -141,7 +141,7 @@ CAPTURES = os.path.join(HERE, "captures")
 
 
 def real_captures():
-    """The ADC samples captured on a UV-K1 (ATIS DSC RX diagnostic build,
+    """The ADC samples captured on a UV-K1 (DSC RX diagnostic build,
     9.6 kHz, 8-LSB steps) while a distress call came in from a LimeSDR at
     1.5, 2.5 and 3.5 kHz of deviation, from 300 samples before the phasing
     was found: each slicer's bits against the call. Returns the failures

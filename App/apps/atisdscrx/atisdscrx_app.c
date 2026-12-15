@@ -17,7 +17,7 @@
  */
 
 /*
- * ATIS DSC RX - receives the VHF Digital Selective Calling of marine channel 70
+ * DSC RX - receives the VHF Digital Selective Calling of marine channel 70
  * (156.525 MHz; ITU-R M.493: 1200 bauds, 1300 / 2100 Hz, ten-unit code, DX/RX
  * time diversity) and keeps the last six calls, shown one at a time: what the
  * call is (distress, distress acknowledgement or relay, urgency, safety,
@@ -27,10 +27,11 @@
  * Tune the VFO (FM) to channel 70, or to 433.650 MHz for the Flipper Zero bench
  * files of test/flipper_dsc.py, then launch. Receive only.
  *
- * The receive path is ATIS RX's (atisrx_app.c): ATIS is a DSC call with format
- * specifier 121, so the band-pass, the 1300/2100 Hz sliding correlators, the
- * per-tone AGC, the three slicers and their DPLL are the same, and so is the
- * hunt for the phasing sequence. The sequence decoder differs (test/model_dsc.py,
+ * The receive path is ATIS RX's (atisrx_app.c): ATIS reuses the DSC ten-unit
+ * signalling with format specifier 121, so the band-pass, the 1300/2100 Hz
+ * sliding correlators, the per-tone AGC, the three slicers and their DPLL are
+ * the same, as is the hunt for the phasing sequence. The sequence decoder
+ * differs (test/model_dsc.py,
  * class Slicer: keep the two in step): a call has a variable length, so each
  * slicer reads symbols until an end of sequence (117, 122, 127) shows at
  * character 8 or later, from its DX copy, or from its RX copy when the DX one
