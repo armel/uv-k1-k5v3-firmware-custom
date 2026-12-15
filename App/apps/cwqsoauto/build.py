@@ -29,6 +29,8 @@ if size <= 4096:
  step(4,"pack")
  run([sys.executable,"../pack_app.py","cwqsoauto.bin","CWQSOAuto.app","--name","CW QSO Auto","--ver","0.4","--api-min","3","--vma",vma,"--shortcut","none","--assets","cwqsoauto_assets.bin"],quiet_output=quiet)
  if quiet:
-  print(f"\r  ✅ {'CW QSO Auto':<13} {size:4d} B  ({size * 100 // 4096:3d}% of  4 KiB)  ->  CWQSOAuto.app")
+  # The line of ../app_report.sh: the code against its 4 KiB pages.
+  pages = (size + 4095) // 4096
+  print(f"\r  ✅ {'CW QSO Auto':<13} {size:5d} B  ({size * 100 // (pages * 4096):3d}% of {pages * 4:2d} KB)  ->  CWQSOAuto.app")
 else:
  raise SystemExit("Overlay exceeds 4096 bytes; no APP produced")

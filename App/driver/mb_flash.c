@@ -462,13 +462,15 @@ static void mb_spi_polled_mode(void)
  * CRC-32 of `len` bytes of external flash starting at `addr`, read in ONE
  * continuous polled transfer (command 0x03, CS held low, auto-incrementing
  * address). This avoids issuing hundreds of tiny back-to-back DMA reads through
- * PY25Q16_ReadBuffer(), which is not reliable at that rate.
+ * PY25Q16_ReadBuffer(), which is not reliable at that rate. `crc` is the CRC
+ * of the bytes before (0 for none), as zlib.crc32(data, crc) continues one:
+ * the overlay loader checks an app spread over several pages that way.
  */
 #define MB_READ_CHUNK 2048u
 
-static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
+static uint32_t mb_ext_crc32(uint32_t crc, uint32_t addr, uint32_t len)
 {
-    uint32_t crc = 0xFFFFFFFFu;
+    crc ^= 0xFFFFFFFFu;
 
     mb_spi_polled_mode();
 
@@ -502,22 +504,31 @@ static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
 
     return crc ^ 0xFFFFFFFFu;
 }
+#define mb_ext_image_crc32(addr, len) mb_ext_crc32(0u, (addr), (len))
 
 #if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
     defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
-uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc)
 {
-    if (out_crc == NULL || length == 0u ||
+    if (crc == NULL || length == 0u ||
         address > PY25Q16_TOTAL_SIZE || length > PY25Q16_TOTAL_SIZE - address)
         return MB_ERR_SIZE;
 
     mb_spi_err = 0;
-    const uint32_t crc = mb_ext_image_crc32(address, length);
+    const uint32_t out = mb_ext_crc32(*crc, address, length);
     if (mb_spi_err)
         return MB_ERR_SPI;
 
-    *out_crc = crc;
+    *crc = out;
     return MB_OK;
+}
+
+uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+{
+    if (out_crc == NULL)
+        return MB_ERR_SIZE;
+    *out_crc = 0u;
+    return MB_ExternalFlashCrc32Continue(address, length, out_crc);
 }
 #endif
 

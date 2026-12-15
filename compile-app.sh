@@ -20,14 +20,16 @@ APPS_DIR=App/apps
 OUT_DIR=build/Apps
 OVERLAY_MAX=4096
 PAGED_FLAG=0x1000                   # APP_FLAG_PAGED (App/apps/app_overlay.h)
-BIG_SLOT_FLAG=0x2000                # APP_FLAG_BIG_SLOT: --big-slot, for a record log
-PAGED_CODE_MAX=12288                # APP_BIG_CODE_MAX: code area of a big slot
-SECTOR_SIZE=4096                    # APP_SECTOR_SIZE
-LOG_SECTORS_MAX=2                   # rec_log: sectors past the code, at most
+LOG_FLAG_SHIFT=4                    # APP_FLAG_LOG_SHIFT: --log-sectors, for a record log
+LOG_FLAG_MASK=0x00F0                # APP_FLAG_LOG_MASK
+SECTOR_SIZE=4096                    # APP_SECTOR_SIZE: a page of the app pool
+MAP_MAX=64                          # APP_MAP_MAX: sectors per app past its header page
+POOL_PAGES=192                      # APP_POOL_PAGES: the app pool, 768 KiB
+PAGED_CODE_MAX=$(( MAP_MAX * SECTOR_SIZE ))   # code area of a paged app, at most
 LEAF_DIR_SIZE=20                    # sizeof(app_leaf_dir_t) (App/apps/app_overlay.h, pack_app.py)
-LEAF_ENTRY_SIZE=8                   # sizeof(app_leaf_t)
-LEAF_MAX=16                         # APP_LEAF_MAX: leaves per paged app
-ASSET_MAX=3840                      # APP_ASSET_MAX: assets per slot, in its header sector
+LEAF_ENTRY_SIZE=12                  # sizeof(app_leaf_t)
+LEAF_MAX=64                         # APP_LEAF_MAX: leaves per paged app
+ASSET_MAX=3840                      # APP_ASSET_MAX: assets in the header page
 APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
 ALL_EXCLUDED_APPS=(handoffa handoffb vfotest) # API test apps remain explicit targets
 
@@ -80,10 +82,10 @@ TTY_ARG=""; [[ -t 1 ]] && TTY_ARG="-t"
 
 echo
 echo "🚀 Building overlay apps"
-printf '   VMA %s · budget %d B (%d.00 KiB overlay) · %d B paged (big slot) · out %s/\n\n' \
-    "$APP_VMA" "$OVERLAY_MAX" "$((OVERLAY_MAX / 1024))" "$PAGED_CODE_MAX" "$OUT_DIR"
+printf '   VMA %s · budget %d B (%d.00 KiB overlay) · paged: whole %d B sectors · out %s/\n\n' \
+    "$APP_VMA" "$OVERLAY_MAX" "$((OVERLAY_MAX / 1024))" "$SECTOR_SIZE" "$OUT_DIR"
 
-files=(); sizes=(); vmas=(); states=(); asset_sizes=(); budgets=()
+files=(); sizes=(); vmas=(); states=(); asset_sizes=(); budgets=(); pages=()
 paged_apps=(); paged_labels=()      # paged apps detailed after the table: built alone, or failed
 fail=0
 
@@ -107,38 +109,35 @@ for app in "${TARGETS[@]}"; do
             flags=$(( $(read_u16le "$appfile" 18) ))     # app_header_t.flags
             vma=$(read_u32le "$appfile" 52)
             # A paged app (APP_FLAG_PAGED) only loads its root into the overlay:
-            # its code area is bounded by a big slot instead (pack_app.py checks it).
-            budget=$OVERLAY_MAX; [ $(( flags & PAGED_FLAG )) -ne 0 ] && budget=$PAGED_CODE_MAX
+            # its code area takes whole sectors of the app pool, its budget is
+            # those sectors (pack_app.py bounds the app's sectors by MAP_MAX).
+            code_sectors=$(( (code + SECTOR_SIZE - 1) / SECTOR_SIZE ))
+            budget=$OVERLAY_MAX
+            [ $(( flags & PAGED_FLAG )) -ne 0 ] && budget=$(( code_sectors * SECTOR_SIZE ))
             state="✅ OK"; [ "$code" -gt "$budget" ] && { state="🚨 OVERFLOW (+$((code - budget)) B)"; fail=1; }
-            slot_note=""
-            if [ "$budget" -ne "$OVERLAY_MAX" ]; then
-                slot_note="big slot · paged"
+            # The pages it takes in the pool: its header page, then the code,
+            # the assets past the header page and the record log (app_overlay.h).
+            asset_sectors=0
+            [ "$assets" -gt "$ASSET_MAX" ] && asset_sectors=$(( (assets - ASSET_MAX + SECTOR_SIZE - 1) / SECTOR_SIZE ))
+            log_sectors=$(( (flags & LOG_FLAG_MASK) >> LOG_FLAG_SHIFT ))
+            app_pages=$(( 1 + code_sectors + asset_sectors + log_sectors ))
+            slot_note="$app_pages pages"
+            if [ $(( flags & PAGED_FLAG )) -ne 0 ]; then
+                slot_note="$slot_note · paged"
                 if [ "${#TARGETS[@]}" -eq 1 ]; then
                     paged_apps+=("$app"); paged_labels+=("$base")
                 fi
-            elif [ $(( flags & BIG_SLOT_FLAG )) -ne 0 ]; then
-                # A big slot only adds flash: the code still runs in the overlay.
-                slot_note="big slot"
             fi
-            if [ $(( flags & BIG_SLOT_FLAG )) -ne 0 ]; then
-                # The record log takes the sectors past the code, two at most
-                # (app_rec_log, App/apps/app_overlay.c).
-                log_sectors=$(( (PAGED_CODE_MAX - (code + SECTOR_SIZE - 1) / SECTOR_SIZE * SECTOR_SIZE) / SECTOR_SIZE ))
-                [ "$log_sectors" -gt "$LOG_SECTORS_MAX" ] && log_sectors=$LOG_SECTORS_MAX
-                if [ "$log_sectors" -gt 0 ]; then
-                    slot_note="$slot_note · log $(( log_sectors * SECTOR_SIZE / 1024 )) KiB"
-                else
-                    slot_note="$slot_note · no room for a log"
-                fi
-            fi
-            if [ -n "$slot_note" ]; then
-                state="$state ($slot_note)"
-            fi
+            [ "$asset_sectors" -gt 0 ] && slot_note="$slot_note · assets +$(( asset_sectors * SECTOR_SIZE / 1024 )) KiB"
+            [ "$log_sectors" -gt 0 ] && slot_note="$slot_note · log $(( log_sectors * SECTOR_SIZE / 1024 )) KiB"
+            state="$state ($slot_note)"
         else
             base="$app.app"; code=-1; assets=0; vma="--"; budget=$OVERLAY_MAX; state="❌ NO BLOB"; fail=1
+            app_pages=0
         fi
     else
         base="$app.app"; code=-1; assets=0; vma="--"; budget=$OVERLAY_MAX; state="❌ BUILD FAIL"; fail=1
+        app_pages=0
         # The linker still emits a map when the overlay size assertion fails.
         # The container removes the previous map before building, so a compile
         # error cannot be mistaken for an overflow from an earlier attempt.
@@ -147,7 +146,7 @@ for app in "${TARGETS[@]}"; do
             map_size=$(awk '$1 == ".app" && $2 ~ /^0x[0-9a-fA-F]+$/ && $3 ~ /^0x[0-9a-fA-F]+$/ { print $3; exit }' "$mapfile")
             if grep -q '^\.leaf0 ' "$mapfile"; then
                 # A paged app: its detail below shows which part does not fit.
-                state="$state (big slot · paged · see detail)"
+                state="$state (paged · see detail)"
                 paged_apps+=("$app"); paged_labels+=("$app.app")
             elif [[ "$map_size" =~ ^0x[0-9a-fA-F]+$ ]] && [ "$((map_size))" -gt "$OVERLAY_MAX" ]; then
                 state="🚨 OVERFLOW (+$((map_size - OVERLAY_MAX)) B; $((map_size)) / $OVERLAY_MAX B)"
@@ -155,14 +154,16 @@ for app in "${TARGETS[@]}"; do
         fi
     fi
     files+=("$base"); sizes+=("$code"); vmas+=("$vma"); states+=("$state"); asset_sizes+=("$assets")
-    budgets+=("$budget")
+    budgets+=("$budget"); pages+=("$app_pages")
 done
 
 # --- paged apps: each part against its own limit ---
 # A paged app has three limits, none of which the code-area total shows: the
 # root (.data and .bss included) stays in the overlay before the leaf window,
+# a .bss linked apart (NOLOAD .app_bss: the loader zeroes the overlay) included,
 # each leaf must fit the window, and the whole code area (directory, root,
-# leaves) must fit a big slot. Everything is read from the app's link map, so
+# leaves) takes whole sectors of the app pool, MAP_MAX at most with the assets
+# and the log. Everything is read from the app's link map, so
 # the detail is there too when the link or the packing failed.
 usage_pct() {   # size limit
     local bp=$(( ($1 * 10000 + $2 / 2) / $2 ))
@@ -181,13 +182,14 @@ paged_row() {   # label size limit
 
 paged_report() {   # app label (the blob may be missing when the build failed; the map is not)
     local app=$1 label=$2 map="$APPS_DIR/$1/$1.map"
-    local win root n=0 i size max=0 maxi=0 body off code names min_win max_win free room
+    local win root bss foot n=0 i size max=0 maxi=0 body off code names min_win max_win free room
     local -a leaf=() name=()
     [ -f "$map" ] || return 0
     win=$(awk '/LEAF_WIN_SIZE = / { print $1; exit }' "$map")
     root=$(awk '$1 == ".app" && $3 ~ /^0x[0-9a-fA-F]+$/ { print $3; exit }' "$map")
     [[ "$win" =~ ^0x[0-9a-fA-F]+$ && "$root" =~ ^0x[0-9a-fA-F]+$ ]] || return 0
-    win=$((win)); root=$((root))
+    bss=$(awk '$1 == ".app_bss" && $3 ~ /^0x[0-9a-fA-F]+$/ { print $3; exit }' "$map")
+    win=$((win)); root=$((root)); foot=$(( root + ${bss:-0} ))   # foot: root in the overlay
     while read -r i size; do
         leaf[$i]=$((size)); n=$((n + 1))
     done < <(awk '$1 ~ /^\.leaf[0-9]+$/ && $3 ~ /^0x[0-9a-fA-F]+$/ { print substr($1, 6), $3 }' "$map")
@@ -202,7 +204,7 @@ paged_report() {   # app label (the blob may be missing when the build failed; t
         "Part" "Size (B)" "Limit (B)" "Free (B)" "Usage" "Status"
     printf '%-16s-+-%9s-+-%9s-+-%9s-+-%7s-+-%s\n' \
         "----------------" "---------" "---------" "---------" "-------" "----------"
-    paged_row "root (+bss)" "$root" "$((OVERLAY_MAX - win))"
+    paged_row "root (+bss)" "$foot" "$((OVERLAY_MAX - win))"
 
     # The code area, laid out as pack_app.py does: directory and leaf table,
     # the root, then each leaf from a 4-byte boundary.
@@ -217,28 +219,27 @@ paged_report() {   # app label (the blob may be missing when the build failed; t
     code=$(( off + body ))
     paged_row "code area" "$code" "$PAGED_CODE_MAX"
 
-    # What the window could be, and what the slot could still take.
-    min_win=$(( (max + 3) & ~3 )); max_win=$(( (OVERLAY_MAX - root) & ~3 ))
+    # What the window could be, and what the code area's last sector could still take.
+    min_win=$(( (max + 3) & ~3 )); max_win=$(( (OVERLAY_MAX - foot) & ~3 ))
     if [ "$min_win" -le "$max_win" ]; then
         printf '   LEAF_WIN_SIZE fits from 0x%X (leaf%d, the largest) to 0x%X (end of the root)\n' \
             "$min_win" "$maxi" "$max_win"
     else
         printf '   no LEAF_WIN_SIZE fits: leaf%d (%d B) and the root (%d B) need %d B of the %d B overlay\n' \
-            "$maxi" "$max" "$root" "$((min_win + root))" "$OVERLAY_MAX"
+            "$maxi" "$max" "$foot" "$((min_win + foot))" "$OVERLAY_MAX"
     fi
-    free=$(( PAGED_CODE_MAX - code ))
-    if [ "$free" -ge 0 ]; then
-        room=$(( free / (win + LEAF_ENTRY_SIZE + 3) ))
-        [ "$room" -gt $(( LEAF_MAX - n )) ] && room=$(( LEAF_MAX - n ))
-        printf '   big slot: %d B free, room for %d more %s of up to %d B\n' \
-            "$free" "$room" "$([ "$room" -eq 1 ] && echo leaf || echo leaves)" "$win"
-    fi
+    free=$(( (code + SECTOR_SIZE - 1) / SECTOR_SIZE * SECTOR_SIZE - code ))
+    room=$(( free / (win + LEAF_ENTRY_SIZE + 3) ))
+    [ "$room" -gt $(( LEAF_MAX - n )) ] && room=$(( LEAF_MAX - n ))
+    printf '   %d sectors: %d B free in the last one, room for %d more %s of up to %d B (more leaves take more sectors)\n' \
+        "$(( (code + SECTOR_SIZE - 1) / SECTOR_SIZE ))" "$free" "$room" \
+        "$([ "$room" -eq 1 ] && echo leaf || echo leaves)" "$win"
 }
 
 # --- memory report (styled like the firmware Flash/RAM tables) ---
 echo
-printf '📦 Overlay apps (budget: %d B overlay · %d B paged code area · %d B assets per slot)\n' \
-    "$OVERLAY_MAX" "$PAGED_CODE_MAX" "$ASSET_MAX"
+printf '📦 Overlay apps (budget: %d B overlay · paged code area in its own sectors · %d B assets in the header page)\n' \
+    "$OVERLAY_MAX" "$ASSET_MAX"
 printf '%-16s | %9s | %9s | %9s | %9s | %7s | %10s | %s\n' \
     "File" "Code (B)" "Code(KiB)" "Free (B)" "Free(KiB)" "Usage" "Assets (B)" "Status"
 printf '%-16s-+-%9s-+-%9s-+-%9s-+-%9s-+-%7s-+-%10s-+-%s\n' \
@@ -262,13 +263,14 @@ for i in "${!files[@]}"; do
 done
 
 # --- aggregate successful builds once for the table and final summary ---
-tot_code=0; tot_free=0; tot_assets=0; tot_budget=0; built=0
+tot_code=0; tot_free=0; tot_assets=0; tot_budget=0; tot_pages=0; built=0
 for i in "${!files[@]}"; do
     c=${sizes[$i]}
     [ "$c" -ge 0 ] || continue
     tot_code=$(( tot_code + c )); tot_free=$(( tot_free + ${budgets[$i]} - c ))
     tot_budget=$(( tot_budget + ${budgets[$i]} ))
     tot_assets=$(( tot_assets + ${asset_sizes[$i]} )); built=$(( built + 1 ))
+    tot_pages=$(( tot_pages + ${pages[$i]} ))
 done
 
 # --- totals row (only meaningful with more than one app) ---
@@ -324,6 +326,8 @@ if [ "$built" -gt 0 ]; then
         "$tot_assets" "$((assets_k100/100))" "$((assets_k100%100))"
     printf ' = Apps + assets %9d B  (%d.%02d KiB)\n' \
         "$super_total" "$((super_k100/100))" "$((super_k100%100))"
+    printf '   App pool      %9d of %d pages of 4 KiB (%d KiB of %d KiB)\n' \
+        "$tot_pages" "$POOL_PAGES" "$(( tot_pages * SECTOR_SIZE / 1024 ))" "$(( POOL_PAGES * SECTOR_SIZE / 1024 ))"
 else
     printf '✨ Super total unavailable (0/%d apps built)\n' "${#files[@]}"
 fi

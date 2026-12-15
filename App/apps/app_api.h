@@ -57,10 +57,11 @@
  *      tx_power (the PA setting of the app's own transmissions);
  *      gps_position: fresh position supplied by a connected K5Viewer host
  *   5  leaf_load: paged apps (APP_FLAG_PAGED), whose code is a resident root
- *      plus leaves copied on demand into a window of the overlay, up to
- *      12 KiB of code in a 16 KiB slot; radio_ctl: model-specific radio
- *      operations, Spectrum's RX state and settled raw-RSSI sample included;
- *      rec_log: a record log kept in the free sectors of the app's big slot,
+ *      plus leaves copied on demand into a window of the overlay, the code
+ *      area taking as many 4 KiB sectors of the app pool as it needs;
+ *      radio_ctl: model-specific radio operations, Spectrum's RX state and
+ *      settled raw-RSSI sample included;
+ *      rec_log: a record log in log sectors of the app's own (APP_FLAG_LOG),
  *      written while the app runs (the sector cache is not used); aprs_ctl:
  *      the resident APRS RX demodulator and its log of the frames received,
  *      in the background or while the app runs (APRS RX) */
@@ -302,8 +303,8 @@ enum {
  * executing app.  Services such as cfg_save, fm_commit and beam_save must only
  * stage resident RAM state; APP_LaunchOverlay commits it after app_main()
  * returns. The one exception is rec_log (API level 5): it erases and programs
- * the free sectors of the running app's own big slot directly, a program or
- * an erase at a time, and never goes through the sector cache.
+ * the log sectors of the running app directly, a program or an erase at a
+ * time, and never goes through the sector cache.
  *
  * RESUME: the radio has no soft power-off, so it may be switched off while an
  * app runs. The loader logs the running app and each config cfg_save stages
@@ -665,23 +666,19 @@ typedef struct app_api {
     int32_t  (*radio_ctl)(uint8_t op, uint32_t arg, void *out);
 
     /* ---- API level 5: record log (APP_LOG_* above) ----
-     * Fixed-size records kept in the flash of the app's own slot, in the
-     * sectors its code leaves free, two at most: a big slot (16 KiB: a 4 KiB
-     * header sector and a 12 KiB code area) leaves two for an app of 4 KiB at
-     * most, one for a paged app of 8 KiB at most. A classic slot leaves none:
-     * an app that fits one is packed with --big-slot (APP_FLAG_BIG_SLOT,
-     * app_overlay.h) for installers to give it a big slot when one is free.
-     * The log
-     * survives EXIT and a switch-off; installing or updating the app erases
-     * it with the slot.
+     * Fixed-size records kept in the flash, in log sectors of the app's own:
+     * the packer's --log-sectors N (APP_FLAG_LOG, app_overlay.h, 1 to
+     * APP_LOG_SECTORS_MAX) has the installer give the app N pages of the app
+     * pool for it, past its code and its assets. The log survives EXIT and a
+     * switch-off; installing or updating the app erases it.
      *
      * In front of it, the app's queue (app_log_queue_t): its own history in
      * RAM, as an app keeps one anyway. COUNT and READ give the queue's records
      * then the log's, newest first, so the app reads every record the same
      * way, and FLUSH moves the queue to the log when the app chooses (once
-     * nothing will change the records any more). Without a log (a classic
-     * slot), the queue is all there is: FLUSH leaves it as it is, and the app
-     * keeps the history it had in RAM.
+     * nothing will change the records any more). Without a log (no log
+     * sectors), the queue is all there is: FLUSH leaves it as it is, and the
+     * app keeps the history it had in RAM.
      *
      * OPEN once at launch, with the record size (1..APP_LOG_REC_MAX), plus
      * APP_LOG_LEN_AT(offset) when a byte of the record counts the bytes that
@@ -690,9 +687,10 @@ typedef struct app_api {
      * APP_LOG_NO_AREA without a log (the queue is set all the same). In flash
      * a record takes the bytes kept, rounded up to 4, plus 8: a 4 KiB sector
      * holds 4092 bytes of them. The newest records replace the oldest, a
-     * sector at a time: when the next record does not fit in the newest
-     * sector, it erases the other one (35 ms typically, 300 ms at worst),
-     * dropping the records it held; with one sector, it erases that one. FLUSH
+     * sector at a time: the log sectors make a ring, and when the next record
+     * does not fit in the newest sector, it erases the next one (35 ms
+     * typically, 300 ms at worst), dropping the records it held, the oldest;
+     * with one sector, it erases that one. FLUSH
      * may do it: call FLUSH when such a pause costs nothing. Otherwise a
      * record is three page programs (about 1.5 ms). READ walks the sector to
      * the record (a read of 4 bytes per record before it, a few ms at worst)

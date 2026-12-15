@@ -200,14 +200,22 @@ def viewer_frame(path):
 
 
 def write_catalog(path, screens):
-    """Merge {catalog id: 1024 LCD bytes} into UV Studio's app-screens.js."""
-    old = {}
+    """Merge {catalog id: 1024 LCD bytes} into UV Studio's app-screens.js.
+
+    Only the screens table is rewritten: what the file holds around it (the
+    aliases and the hand-made screens after it, such as aprs and debug) is
+    kept as it is. A new file takes CATALOG_HEAD and CATALOG_TAIL."""
+    head, tail, old = CATALOG_HEAD, CATALOG_TAIL, {}
     if os.path.exists(path):
-        old = dict(re.findall(r"^ {4}(\w+): '([A-Za-z0-9+/=]+)'", open(path).read(), re.M))
+        text = open(path).read()
+        table = re.search(r"(?s)(.*?const screens = \{\n)(.*?)(\n  \};.*)", text)
+        if table:
+            head, tail = table.group(1), table.group(3)[1:]
+            old = dict(re.findall(r"^ {4}(\w+): '([A-Za-z0-9+/=]+)'", table.group(2), re.M))
     old.update({k: base64.b64encode(v).decode() for k, v in screens.items()})
     body = ",\n".join(f"    {k}: '{old[k]}'" for k in sorted(old))
     with open(path, "w") as f:
-        f.write(CATALOG_HEAD + body + "\n" + CATALOG_TAIL)
+        f.write(head + body + "\n" + tail)
 
 
 def write_png(path, w, h, color_type, lines):
@@ -513,7 +521,7 @@ class Emu:
             self.tick(self.r(2) * 0.01)
             self.ret(bool(sc.get("usb_host")))
         elif name == "rec_log":
-            # The record log as in a classic slot: no flash, the app's RAM
+            # The record log without log sectors: no flash, the app's RAM
             # queue alone (app_log_queue_t).
             op, arg, rec = self.r(0), self.r(1), self.r(2)
             q = getattr(self, "log_queue", None)

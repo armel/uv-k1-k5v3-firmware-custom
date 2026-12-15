@@ -58,15 +58,6 @@ python3 ../pack_app.py "${APP}.bin" "${OUT}.app" --name "$APP_NAME" --ver "$APP_
     --shortcut none --assets "${APP}_assets.bin" "${leaves[@]}" >/dev/null
 trap - ERR
 
-# Aligned with the classic apps' line (its name field gives the fifth digit
-# its column, "of  4 KiB" there matches "of 12 KiB"), then the parts: the
-# root against the overlay minus the leaf window, the largest leaf against
-# the window.
-ROOT=$(wc -c < "${APP}.bin")
-CODE=$(od -An -tu4 -j8 -N4 "${OUT}.app" | tr -d ' ')   # app_header_t.code_size
-WIN=$((LEAF_WIN_SIZE)); BIG=0
-for ((i = 0; i < NLEAF; i++)); do
-    size=$(wc -c < "leaf$i.bin"); [ "$size" -gt "$BIG" ] && BIG=$size
-done
-printf '\r  ✅ %-12s %5d B  (%3d%% of 12 KiB)  ->  %s.app   (big slot · paged · root %d/%d B · %d leaves, largest %d/%d B)\n' \
-       "$APP_NAME" "$CODE" "$(( CODE * 100 / 12288 ))" "$OUT" "$ROOT" "$((4096 - WIN))" "$NLEAF" "$BIG" "$WIN"
+# Its size class, root and largest leaf (app_report.sh).
+. ../app_report.sh
+app_report "$APP_NAME" "${OUT}.app" "${APP}.bin"

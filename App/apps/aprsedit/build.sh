@@ -33,5 +33,5 @@ step 4 pack    ; python3 ../pack_app.py "${APP}.bin" "${OUT}.app" \
 trap - ERR
 
 BYTES=$(wc -c < "${APP}.bin")
-printf '\r  ✅ %-13s %4d B  (%3d%% of  4 KiB)  ->  %s.app   \n' \
-       "$APP_NAME" "$BYTES" "$(( BYTES * 100 / 4096 ))" "$OUT"
+. ../app_report.sh
+app_report "$APP_NAME" "${OUT}.app"

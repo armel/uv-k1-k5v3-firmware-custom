@@ -35,13 +35,13 @@ step 2 compile ; "$CC" $CFLAGS $LDFLAGS "${APP}_app.c" -lgcc -o "${APP}.elf" \
 step 3 objcopy ; "$OBJCOPY" -O binary "${APP}.elf" "${APP}.bin"
 step 4 pack    ; python3 ../pack_app.py "${APP}.bin" "${OUT}.app" \
                    --name "$APP_NAME" --ver "$APP_VER" --api-min "$APP_API_MIN" --vma "${APP_VMA}" \
-                   --shortcut none --big-slot --assets "${APP}_assets.bin" >/dev/null
+                   --shortcut none --log-sectors 2 --assets "${APP}_assets.bin" >/dev/null
 trap - ERR
 
 BYTES=$(wc -c < "${APP}.bin")
 if [ "$BYTES" -gt 4096 ]; then
   printf '\r  🚨 %-13s OVERFLOWS 4 KiB (%d B)     \n' "$APP_NAME" "$BYTES"; exit 1
 fi
-# --big-slot: the code fits one sector, the record log gets the two past it.
-printf '\r  ✅ %-13s %4d B  (%3d%% of  4 KiB)  ->  %s.app   (big slot · log 8 KiB)\n' \
-       "$APP_NAME" "$BYTES" "$(( BYTES * 100 / 4096 ))" "$OUT"
+# --log-sectors 2: the record log takes two sectors of its own, past the code.
+. ../app_report.sh
+app_report "$APP_NAME" "${OUT}.app"

@@ -1466,7 +1466,8 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0732: // app slot erase: Data[1] 0 preserves settings, 1 replaces the exact slot
+        case 0x0732: // app slot erase: Data[1] 0 preserves settings, 1 replaces the exact slot,
+                     // 2 erases the pages the slot's map lists (written just before)
         {
             if (pUART_Command->Header.Size < 6u) break;   // needs Data[0] slot + Data[2..5] timestamp
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -1479,8 +1480,10 @@ void UART_HandleCommand(uint32_t Port)
             uint8_t status;
             if (ts != mb_port_timestamp(Port))
                 status = APP_ERR_AUTH;
-            else if (flags > 1u)
+            else if (flags > 2u)
                 status = APP_ERR_SIZE;
+            else if (flags == 2u)
+                status = APP_SlotErasePages(slot);
             else
                 status = APP_SlotErase(slot, flags == 0u);
             struct __attribute__((packed)) {
@@ -1496,7 +1499,7 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0734: // app slot write: program bytes at slot+offset (pre-erased)
+        case 0x0734: // app slot write: program bytes at a logical slot offset (pre-erased)
         {
             if (pUART_Command->Header.Size < 12u)
                 break;
@@ -1584,7 +1587,7 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0760: // app slot read: bounded access within one slot (8 or 16 KiB)
+        case 0x0760: // app slot read: logical slot offset, through the slot's page map
         {
             if (pUART_Command->Header.Size != 12u) break;
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)

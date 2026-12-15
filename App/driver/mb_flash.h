@@ -97,6 +97,10 @@ uint32_t MB_Crc32Bytes(const uint8_t *data, uint32_t len);
     defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 /* CRC-32 (zlib) over a physical external-flash range. */
 uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc);
+/* The same, continued: *crc is the CRC of the bytes before the range (0 for
+ * none) on entry, that of the bytes up to its end on return, unchanged on an
+ * error, like zlib.crc32(data, crc). */
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc);
 #endif
 
 /* Multi-slot API used by the boot selector. Validation always covers the full
@@ -179,10 +183,10 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x0F0000  bank 4 config  (64 KiB)                 ]                      */
 /*   0x100000  multiboot state A (4 KiB marker)        ] shared               */
 /*   0x101000  multiboot state B (4 KiB marker)        ] redundant            */
-/*   0x102000  overlay apps, 64 classic slots of 8 KiB (app_overlay.h)        */
+/*   0x102000  app pool, low region: pages 0-127 of 4 KiB (app_overlay.h)     */
 /*   0x182000  free (24 KiB)                                                  */
 /*   0x188000  APRS RX log (8 KiB, app/aprs.c)                                */
-/*   0x18A000  overlay apps, 16 big slots of 16 KiB, numbered downward        */
+/*   0x18A000  app pool, high region: pages 128-191, numbered downward        */
 /*   0x1CA000  firmware assets, 16 KiB per firmware slot (5 x 16 KiB)         */
 /*   0x1DE000  Sonic 4K interoperability reserve through 0x1FFFFF (136 KiB)    */
 /*                                                                            */

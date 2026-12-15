@@ -62,7 +62,7 @@
 #define FCS_GOOD    0xF0B8u
 
 /* ---- APRS log: two 4 KiB sectors of the external flash, right below the
- * lowest big app slot (0x18A000). ---- */
+ * lowest page of the app pool (0x18A000). ---- */
 #define LOG_BASE    0x188000u
 #define LOG_SECTOR  0x1000u
 #define LOG_TAG     8u                     /* start word + done word */
@@ -71,10 +71,9 @@
 #define LOG_ALL     0xFFFFu                /* log_walk: count every frame */
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-_Static_assert(LOG_BASE + 2u * LOG_SECTOR ==
-               APP_BIG_REGION_TOP - APP_BIG_SLOT_COUNT * APP_BIG_SLOT_STRIDE &&
+_Static_assert(LOG_BASE + 2u * LOG_SECTOR == APP_POOL_HIGH_BASE &&
                2u * LOG_SECTOR == APP_APRS_LOG_SIZE,
-               "the APRS log ends where the lowest big slot starts");
+               "the APRS log ends where the app pool's lowest page starts");
 _Static_assert(FRAME_MAX == APP_APRS_FRAME_MAX, "app_aprs_frame_t holds a whole frame");
 #endif
 

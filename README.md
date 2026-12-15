@@ -152,18 +152,20 @@ main screen instead, hold `EXIT` while switching the radio on. A newly flashed
 firmware always starts on the main screen, so that UV Studio can write its
 assets.
 
-Fusion can store up to 80 applications from the current collection of 51 in
-external Flash: 64 in 4 KiB slots and 16 in 16 KiB big slots. Each app is
-loaded into a dedicated 4 KiB RAM overlay only while it is running, while larger
-read-only assets such as text, fonts, bitmaps and lookup tables remain in
-external Flash. A paged app (Spectrum, Sonde) keeps up to 12 KiB of code in a
-big slot and loads it part by part.
+Fusion stores applications from the current collection of 51 in a 768 KiB pool
+of external Flash, in pages of 4 KiB: each app takes a header page (with its
+first assets) and as many pages as its code, its further assets and its record
+log need, up to 96 apps, with no fixed slot size and nothing to defragment.
+Each app is loaded into a dedicated 4 KiB RAM overlay only while it is running,
+while larger read-only assets such as text, fonts, bitmaps and lookup tables
+remain in external Flash. A paged app (Spectrum, Sonde) keeps more code in its
+pages and loads it part by part.
 
 The current app collection includes:
 
 - radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum,
   Spectrum3D and ToneCall,
-- digital and signal apps: ACARS RX, AIS RX, ATIS RX, ATIS DSC RX, APRS RX,
+- digital and signal apps: ACARS RX, AIS RX, ATIS RX, DSC RX, APRS RX,
   APRS TX, APRS Edit, APRS DIGI, KISS TNC, CW Decode, CW Keyer, CW Mem,
   CW Mem Edit, CW QSO Auto, CW Trainer, CW USB, SSTV, POCSAG RX, Sonde (M10,
   M20, MRZ and RS41 in one paged app), Sonde M10, Sonde M20, Sonde MRZ,
@@ -254,7 +256,7 @@ To write your own app and share it through UV Studio's Community tab, see
 
 ### Spectrum analyzer
 
-- In Fusion, the analyzer is the Spectrum overlay app (paged, in a big slot):
+- In Fusion, the analyzer is the Spectrum overlay app (paged):
   install it from UV Studio, and `F+5` opens it.
 - Channel names displayed in the spectrum view.
 - Persistent spectrum settings.

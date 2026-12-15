@@ -158,10 +158,11 @@ static void app_copy(char *dst, uint8_t cap, const char *src, uint8_t src_cap)
 
 /* Display the code payload rounded up to 0.1 KiB, so the compact value never
  * understates the space occupied by the app.  The tiny secondary value uses
- * only "K"; a paged app reaches 12 KiB, shown as whole KiB ("12K"). */
+ * only "K"; a paged app of 10 KiB or more is shown as whole KiB ("12K"), up
+ * to 99 KiB. */
 static void app_format_size(char out[6], uint32_t bytes)
 {
-    if (bytes > APP_BIG_CODE_MAX)
+    if (bytes > 99u * 1024u)
     {
         memcpy(out, "--K", 4u);
         return;
@@ -306,8 +307,8 @@ void APP_MenuOpen(uint8_t run_slot)
     gKeyReading1 = KEY_INVALID;
 #endif
 
-    /* Physical slots encode storage geometry; the launcher exposes only the
-     * persistent logical order, so classic and big apps form one list. */
+    /* Slots are header pages of the app pool; the launcher exposes only the
+     * persistent logical order, whatever pages each app takes. */
     uint8_t installed_slots[APP_MENU_SLOT_COUNT];
     uint8_t slot_revision = APP_SlotRevision();
     uint8_t installed_count = app_scan_slots(installed_slots);
