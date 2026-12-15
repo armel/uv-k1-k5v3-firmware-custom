@@ -3,8 +3,8 @@
 Receive-only VHF ACARS overlay for the Fusion firmware. Its presentation and
 controls follow APRS RX: a compact status bar, the tuned frequency, signal
 level, scrollable payload text and a message history, kept in flash across
-`EXIT` and a switch-off when the app is installed in a big slot (see "History
-in flash"). It needs a firmware of API level 5 or later.
+`EXIT` and a switch-off (see "History in flash"). It needs a firmware of API
+level 5 or later, with the app pool.
 
 ## Use
 
@@ -57,9 +57,10 @@ application but the modem has not locked.
 ## History in flash
 
 The last three messages wait in RAM, and the app reads every message through
-the firmware's record log (`rec_log`, API level 5, see `app_api.h`). Installed
-in a big slot (16 KiB), the app leaves two 4 KiB sectors free behind its 4 KiB
-of code, and the log keeps the messages there:
+the firmware's record log (`rec_log`, API level 5, see `app_api.h`). Packed
+with `--log-sectors 2` (the APP_FLAG_LOG field), the app gets two 4 KiB pages
+of the app pool of its own, past its 4 KiB of code, and the log keeps the
+messages there:
 
 - a message takes the room its text needs: 29 bytes of address, label,
   flight, sublabel, MFI, direction, level and length, then its characters,
@@ -84,13 +85,10 @@ of code, and the log keeps the messages there:
   capsule shows it, then climbs again;
 - the messages survive `EXIT` and a switch-off (those in RAM are written on
   `EXIT`; a switch-off loses only those not written yet). Reinstalling or
-  updating the app erases the slot, its history with it.
+  updating the app erases its log sectors, its history with it.
 
-The app is packed with `--big-slot` (`APP_FLAG_BIG_SLOT`): UV Studio installs
-it in a free big slot, else in a classic one, where it keeps its three
-messages in RAM only, lost on `EXIT`. An update stays in the slot the app is
-in: to move a copy installed in a classic slot to a big one, delete it, then
-install it again.
+UV Studio installs it in any free slot of the app pool, with its log
+sectors: 16 KiB of flash in all (header page, code, two log sectors).
 
 ## Decoder
 

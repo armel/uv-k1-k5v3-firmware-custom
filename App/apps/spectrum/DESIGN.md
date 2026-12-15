@@ -1,7 +1,7 @@
 # Spectrum as a paged overlay app: implementation notes
 
 Port of `App/app/spectrum.c` (Fusion build: F4HWN_SPECTRUM, SCAN_RANGES,
-no BYP/RAW, K5VIEWER) to a paged app in a big slot. It requires API level 5:
+no BYP/RAW, K5VIEWER) to a paged app in the app pool. It requires API level 5:
 paging, and the radio operations, its resident RX-state and settled-RSSI ones
 included. Built and checked on the radio.
 

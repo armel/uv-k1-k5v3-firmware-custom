@@ -1,7 +1,7 @@
 /* Copyright 2026 — Apache-2.0
  * Sonde: decode Meteomodem M10 and M20, MRZ-N1 / MP3-H1 and Vaisala RS41
  * radiosondes on PA4 at 19.2 kHz: the four former Sonde apps in one paged
- * app (API level 5, a big slot).
+ * app (API level 5, in the app pool).
  *
  * The root keeps the radio set-up and the sample loop. While it samples, the
  * window holds one decoder leaf (1 to 4). A redraw (a frame, a key, or every

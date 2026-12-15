@@ -5,9 +5,9 @@ MP3-H1** and Vaisala **RS41** in one paged app, with an automatic search
 that finds which one is on the air. It replaces the four 4 KiB apps Sonde M10,
 Sonde M20, Sonde MRZ and Sonde RS41, which were each at 99 % of the overlay.
 
-It requires API level 5 (paged apps) and a big slot (64-79 on the UV-K1 /
-UV-K5 V3). For a firmware without paging or big slots, keep the four former
-apps.
+It requires API level 5 (paged apps) and the app pool: its code takes as
+many 4 KiB pages as it needs. For a firmware without paging, keep the four
+former apps.
 
 ## Status
 
@@ -46,7 +46,7 @@ RF -> BK4829 RAW, wide IF (REG_43 0x7E2C) -> AF bypass (REG_47 0x6942)
 | Key | Action |
 |---|---|
 | `0` / `F`+`0` | Next / previous mode: M10, M20, MRZ, RS41, Auto, saved |
-| `UP` / `DOWN` | Next / previous mode, as `0` / `F`+`0`, according to `SET_NAV` (UV-K1: LEFT/RIGHT) |
+| `UP` / `DOWN` | Next / previous mode, as `0` / `F`+`0`, in the direction of `nav_dir` (UV-K1: LEFT/RIGHT, according to `SET_NAV`) |
 | `1` | Speaker on/off, saved |
 | `2` / `F`+`2` | Tune +5 / -5 kHz, up to +/-50 kHz, saved |
 | `3` / `F`+`3` | Cycle attenuation forward / backward (0, 6, 15, 27 dB, two bypass gains), saved |
@@ -126,8 +126,8 @@ and the code area, and gives the range of `LEAF_WIN_SIZE` that fits. The
 decoders' host tests stay in the former apps' folders and cover the same
 sources.
 
-It needs a big slot: UV Studio gives it one (its code is over 4 KiB). From the
-command line (the first big slot, 64, by default):
+UV Studio installs it in any free slot of the app pool, with the pages its
+code needs (over 4 KiB). From the command line:
 
 ```bash
 python3 App/apps/install_app.py /dev/cu.usbmodemXXXX build/Apps/Sonde.app --verify

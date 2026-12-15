@@ -9,7 +9,7 @@ rate of the last preamble heard, 2400 bauds included (told, not decoded).
 
 | Part | State |
 |---|---|
-| v1.0: history in flash | Needs a firmware of API level 5 (the record log, `rec_log`). Installed in a big slot, the pages go on to the slot's flash once the air is free, each in the room its text needs: 120 pages of 40 characters there (74 of 80, 226 of 10), kept across `EXIT` and a switch-off (see "History in flash"). In a classic slot, the 10 pages in RAM as before. The page counter goes past 99; a page from an earlier power-on shows no age. **Checked on the radio** |
+| v1.0: history in flash | Needs a firmware of API level 5 (the record log, `rec_log`). The pages go on to the app's two log sectors in the app pool once the air is free, each in the room its text needs: 120 pages of 40 characters there (74 of 80, 226 of 10), kept across `EXIT` and a switch-off (see "History in flash"). The page counter goes past 99; a page from an earlier power-on shows no age. **Checked on the radio** |
 | v0.9: automatic function-0 alpha | Function 0 remains numeric by default, as specified by POCSAG, but is also decoded as 7-bit text. The alpha view replaces the numeric one only when it is clean letters-and-spaces prose with at least three word-like groups, two spaces, enough letters and a clear score margin. The three observed non-standard pages (`332450`, `337265`, `338909`) decode as `CAVSAV sur VTUB`, `CODB sur VTUB`, `EQID sur VTUB`; short, punctuated, numeric or ambiguous non-standard pages remain numeric by design. Focused heuristic tests include 20000 generated pages using the complete numeric alphabet. Model: the three pages decode at 1200 and 512 bauds, with all three noise seeds. Built and run on the radio with v1.0 |
 | Format (`test/pocsag.py`) | Self-tested: the sync and idle codewords come out of the BCH encoder, pages round-trip, one wrong bit per codeword is corrected, two are detected |
 | Receive model (`test/model_rx.py`) | See "Model results" below |
@@ -105,17 +105,15 @@ During a transmission the keys are read twice a second only, once a second at
   page of a few characters from a slicer that slipped.
 - **Ten pages per transmission.** A page stays in RAM until the air is free
   again; a transmission of more than ten pages keeps its last ten, as before.
-- In a classic slot (when no big slot is free), pages are kept in RAM only
-  and lost on `EXIT`.
 - **Firmware of API level 5 or later**: the app reads every page through the
   firmware's record log, flash or not, to fit its 4 KiB. An older firmware
   refuses it (API level mismatch in the Apps menu).
 
 ## History in flash
 
-A big slot (16 KiB: a 4 KiB header sector and a 12 KiB code area) leaves two
-4 KiB sectors free behind POCSAG RX's 4 KiB of code. The app keeps its pages
-there through the firmware's record log (`rec_log`, API level 5, see
+The app is packed with `--log-sectors 2` (the APP_FLAG_LOG field): the
+installer gives it two 4 KiB pages of the app pool of its own, past its 4 KiB
+of code. The app keeps its pages there through the firmware's record log (`rec_log`, API level 5, see
 `app_api.h`), written while the app runs without the sector cache the app
 executes from. Its 10 pages in RAM are the log's queue: the log shows them
 first, then its own, so the app reads every page the same way:
@@ -142,15 +140,13 @@ first, then its own, so the app reads every page the same way:
   half of the history. The page counter shows it, then climbs again;
 - the pages survive `EXIT` and a switch-off (the RAM ones are written on
   `EXIT`; a switch-off loses only those not written yet). Reinstalling or
-  updating the app erases the slot, its history with it;
+  updating the app erases its log sectors, its history with it;
 - the bottom line gives a page's age only when it came since this power-on:
   the time of a page counts from the start of the radio's clock.
 
-The app is packed with `--big-slot` (`APP_FLAG_BIG_SLOT`): UV Studio installs
-it in a free big slot (slots 64 to 79), else in a classic one, where it keeps
-its 10 pages in RAM only. An update stays in the slot the app is in: to move a
-copy installed in a classic slot to a big one, delete it, then install it
-again. From the command line (slot 64 by default):
+UV Studio installs it in any free slot of the app pool, with its log
+sectors: 16 KiB of flash in all (header page, code, two log sectors). From
+the command line:
 
 ```bash
 python3 App/apps/install_app.py /dev/cu.usbmodemXXXX build/Apps/POCSAGRX.app --verify

@@ -2,7 +2,8 @@
 
 Paged overlay port of the resident RF spectrum analyser. It requires API
 level 5 (paged loading and the radio operations, settled RSSI and RX state
-included) and a big slot (64-79 on the UV-K1 / UV-K5 V3).
+included) and the app pool: its code takes as many 4 KiB pages as it
+needs.
 
 The 4 KiB executable overlay is split into a resident root and seven leaves:
 
@@ -28,7 +29,8 @@ The application imports the former resident Spectrum settings at external
 flash address `0x00A148` on its first run, then uses its per-app configuration.
 It advertises the `spectrum` shortcut, used by the K1 F+5 path (when NOAA is
 absent) and the K10 Spectrum key. UP/DOWN follow the SetNav setting
-(`nav_dir`), like the resident analyser did on the K1.
+(`nav_dir`) on the UV-K1, like the resident analyser did; the K10 keeps them
+fixed.
 
 Build and install (performed by Armel):
 
@@ -37,6 +39,6 @@ Build and install (performed by Armel):
 python3 App/apps/install_app.py /dev/cu.usbmodemXXXX build/Apps/Spectrum.app --verify
 ```
 
-The installer selects the first big slot (64) by default. The Fusion preset deliberately
+The installer takes any free slot of the app pool. The Fusion preset deliberately
 has `ENABLE_SPECTRUM=false`: Spectrum must therefore be installed for its
 shortcut keys to work.

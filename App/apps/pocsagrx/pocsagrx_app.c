@@ -19,8 +19,8 @@
  * amateur DAPNET network sends them) and at 512 bauds, both at once, in
  * software, and keeps the last ten pages, shown one at a time: address (RIC),
  * text, function, through the firmware's record log (rec_log, API level 5):
- * in a big slot, the pages then go to the slot's flash, kept across EXIT and
- * a switch-off: 120 of 40 characters, more of fewer (74 of 80, 226 of 10).
+ * the pages then go to the app's two log sectors in the app pool, kept
+ * across EXIT and a switch-off: 120 of 40 characters, more of fewer (74 of 80, 226 of 10).
  * The rate of each preamble heard (512, 1200 or 2400, the last not decoded)
  * is shown with key 3. Tune the VFO (FM; 439.9875 MHz for DAPNET, or
  * 433.650 MHz for the Flipper Zero bench files of test/flipper_pocsag.py),
@@ -716,8 +716,8 @@ static void handleKeys(void){
 
 /* ---- keys and screen, between batches; the pages to the log, off the air.
  * The record log (API level 5, rec_log): the pages in RAM are its
- * queue. In a big slot they go on to the slot's flash, where EXIT and a
- * switch-off leave them, two sectors past the code: a page takes 17 bytes and
+ * queue. They go on to the app's log sectors, where EXIT and a switch-off
+ * leave them, two pages of the app pool past the code: a page takes 17 bytes and
  * its characters, rounded up to 4, plus an 8-byte tag (68 B for 40
  * characters: 60 a sector). When a page does not fit in the newest sector,
  * it erases the other one and drops its pages, the oldest. A page waits in
@@ -725,8 +725,8 @@ static void handleKeys(void){
  * are merged by then, and the writes (about 1.5 ms a page, 35-300 ms more
  * when a sector must be erased first) take no page bit; a preamble lasts
  * 480 ms at least. The order on screen stays: the pages in RAM are the
- * newest, then those in flash. In a classic slot, the pages stay in RAM, ten
- * at most, as before. ---- */
+ * newest, then those in flash. Without log sectors (NO_AREA), the pages stay
+ * in RAM, ten at most. ---- */
 static void house(bool idle){
     const app_api_t *A=g.A;
     handleKeys();
@@ -880,8 +880,8 @@ void app_main(const app_api_t *api){
     if(g.cw!=CW_COMPACT) g.cw=0;
     g.spk=(uint8_t)(g.spk==1u);
     g.tones=(uint8_t)(g.tones==1u);   /* a 2-byte config from an older version: off */
-    /* The record log, the pages in RAM as its queue: in a big slot, it keeps
-     * them in flash as well (else NO_AREA: RAM only, as before). */
+    /* The record log, the pages in RAM as its queue: it keeps them in the
+     * app's log sectors as well (without them, NO_AREA: RAM only). */
     const app_log_queue_t q={(void *const *)history,&g.count};
     lg(APP_LOG_OPEN,sizeof(page_t)|APP_LOG_LEN_AT(offsetof(page_t,len)),(void *)&q);
     /* Speaker amplifier (PA8) as saved, off by default: PA4 joins the audio

@@ -29,8 +29,8 @@
  * 1 speaker, 2 clear, EXIT quit.
  *
  * The last three messages wait in RAM, read through the firmware's record log
- * (rec_log, API level 5): in a big slot, they then go on to the slot's flash,
- * kept across EXIT and a switch-off, each in the room its text needs: 92 of
+ * (rec_log, API level 5): they then go on to the app's two log sectors in
+ * the app pool, kept across EXIT and a switch-off, each in the room its text needs: 92 of
  * 50 characters, 30 of the longest (220).
  */
 
@@ -552,7 +552,7 @@ static void handleKeys(void){
 }
 
 /* idle: the modem is waiting for a pre-key. The messages in RAM then go to
- * the record log (to the slot's flash, in a big slot): about 2 ms a message,
+ * the record log (to the app's log sectors): about 2 ms a message,
  * 35-300 ms more when a sector must be erased first (once in 15 to 100
  * messages), never inside a block. */
 static void house(bool idle){
@@ -644,8 +644,8 @@ void app_main(const app_api_t *api){
     api->cfg_load(&g.spk,2);
     g.spk=(uint8_t)(g.spk==1u);
     if(g.view!=VIEW_COMPACT) g.view=0;
-    /* The record log, the messages in RAM as its queue: in a big slot, it
-     * keeps them in flash as well (else NO_AREA: RAM only, as before). */
+    /* The record log, the messages in RAM as its queue: it keeps them in the
+     * app's log sectors as well (without them, NO_AREA: RAM only). */
     const app_log_queue_t q={(void *const *)history,&g.count};
     lg(APP_LOG_OPEN,sizeof(message_t)|APP_LOG_LEN_AT(offsetof(message_t,textLen)),(void *)&q);
     api->set_af(APP_AF_AM);
