@@ -1,5 +1,6 @@
 /* Copyright 2026 Armel F4HWN
  * https://github.com/armel
+ * Copyright 2026 Johan Denoyer (F4WAT) - https://github.com/jdenoy
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -55,18 +56,25 @@
  *      (deferred update of the current VFO)
  *   4  mr: memory-channel query, scan-list name and deferred selection;
  *      tx_power (the PA setting of the app's own transmissions);
- *      gps_position: fresh position supplied by a connected K5Viewer host
+ *      gps_position: fresh onboard UV-K10 Pro GNSS position, with a connected
+ *      K5Viewer host as fallback
  *   5  leaf_load: paged apps (APP_FLAG_PAGED), whose code is a resident root
  *      plus leaves copied on demand into a window of the overlay, the code
  *      area taking as many 4 KiB sectors of the app pool as it needs;
- *      radio_ctl: model-specific radio operations, Spectrum's RX state and
- *      settled raw-RSSI sample included;
+ *      radio_ctl: model-specific radio
+ *      operations, Spectrum's RX state, settled raw-RSSI sample and the raw
+ *      NMEA sentences and the local time settings of the UV-K10 Pro GNSS
+ *      (GPS Info) included;
  *      rec_log: a record log in log sectors of the app's own (APP_FLAG_LOG),
  *      written while the app runs (the sector cache is not used); aprs_ctl:
  *      the resident APRS RX demodulator and its log of the frames received,
- *      in the background or while the app runs (APRS RX) */
+ *      in the background or while the app runs (APRS RX); sys_debug: the RAM
+ *      layout, and the stack depth of the last apps in a debug build. The
+ *      APRS service also offers one-shot beacon/ACK jobs to a silent provider.
+ *   6  aprs_ctl reports the identifier of an ACK addressed to this station
+ *      when it is the newest received frame. */
 #define APP_ABI_MAJOR  1u
-#define APP_API_LEVEL  5u
+#define APP_API_LEVEL  6u
 
 /* App name length in app_header_t, the name handoff() takes (API level 3). */
 #define APP_NAME_LEN    16
@@ -83,7 +91,7 @@
 #define APP_API_ASSETS 2u
 /* Minimum API level for the memory-channel service. */
 #define APP_API_MEMORY 4u
-/* Minimum API level for the live K5Viewer GPS service. */
+/* Minimum API level for the live GPS service. */
 #define APP_API_GPS    4u
 /* Minimum API level of a paged app (leaf_load, APP_FLAG_PAGED). */
 #define APP_API_LEAVES 5u
@@ -92,8 +100,10 @@
 /* API level of the record log (rec_log). An app that keeps working without
  * it checks api_level at run time and keeps its own minimum. */
 #define APP_API_LOG    5u
-/* API level of the resident APRS RX service (aprs_ctl). */
+/* API level of the resident APRS service (aprs_ctl). */
 #define APP_API_APRS   5u
+/* API level of APP_APRS_ACK_ID. */
+#define APP_API_APRS_ACK 6u
 
 /* KEY codes mirrored from driver/keyboard.h (enum KEY_Code_e). Kept in sync by
  * value so the app stays independent of the firmware headers. */
@@ -118,6 +128,11 @@ enum {
     APP_KEY_SIDE2   = 17,
     APP_KEY_SIDE1   = 18,
     APP_KEY_INVALID = 19,
+    /* UV-K10 Pro only (after KEY_INVALID, never sent by a UV-K1/K5): */
+    APP_KEY_K10_AB    = 20,  /* VFO A/B                                  */
+    APP_KEY_K10_VM    = 21,  /* VFO/MEM                                  */
+    APP_KEY_K10_BAND  = 22,  /* BAND                                     */
+    APP_KEY_K10_SIDE3 = 23,  /* blue side key                            */
     APP_KEY_SAVER   = 0xFD, /* virtual: saver active, skip this app frame       */
     APP_KEY_WAKE    = 0xFE, /* virtual: saver dismissed, redraw without action */
 };
@@ -163,7 +178,31 @@ enum {
     APP_RADIO_BRIGHTNESS = 5, /* arg: 0 resident minimum, nonzero maximum  */
     APP_RADIO_SPECTRUM_RX = 6, /* arg: APP_RADIO_SPECTRUM_* packed state   */
     APP_RADIO_RSSI_SAMPLE = 7, /* out: uint16_t *, settled raw RSSI        */
+    APP_RADIO_GNSS_LINE  = 8, /* arg: APP_RADIO_GNSS_SKY, out: char[]     */
+    APP_RADIO_GNSS_TZ    = 9, /* out: app_gnss_tz_t *                     */
 };
+/* APP_RADIO_GNSS_LINE (UV-K10 Pro GNSS): drains the receiver and copies the
+ * next NMEA sentence with a valid checksum into out (APP_GNSS_LINE_MAX bytes),
+ * without its '$', NUL-terminated ("GPGSV,3,1,10,...*7D"). Returns the
+ * sentence length, 0 when none is waiting, APP_RADIO_ERROR when the GNSS is
+ * off, absent or not in this build. Call it until it returns 0: the receiver
+ * ring holds about half a second. APP_RADIO_GNSS_SKY in arg adds GSA and GSV
+ * to the module's GGA + RMC output; arg 0 with out NULL restores the filter
+ * (the loader also restores it after the app). */
+#define APP_RADIO_GNSS_SKY      0x01u
+#define APP_GNSS_LINE_MAX       84u
+/* APP_RADIO_GNSS_TZ (UV-K10 Pro): the GPS menu's local time settings, for an
+ * app that shows the GNSS UTC time as local time. zone_min is the UTC offset
+ * of the GpsTZ menu in minutes (-720..+840), dst 1 when GpsDST adds one hour.
+ * APP_RADIO_ERROR without the GNSS in the build, or from a firmware older
+ * than the operation: the app then shows UTC. */
+typedef struct {
+    int16_t zone_min;
+    uint8_t dst;
+    uint8_t reserved;
+} app_gnss_tz_t;
+
+_Static_assert(sizeof(app_gnss_tz_t) == 4u, "app_gnss_tz_t layout must stay stable");
 #define APP_RADIO_AGC_LISTEN_AM 0x01u
 #define APP_RADIO_AGC_DISABLE   0x02u
 #define APP_RADIO_FILTER_BW_MASK 0xFFu
@@ -265,15 +304,31 @@ typedef struct {
     uint8_t     *count;   /* records in the queue                            */
 } app_log_queue_t;
 
-/* Resident APRS RX operations (API level 5, aprs_ctl below). */
+/* Resident APRS RX operations (API levels 5 and 6, aprs_ctl below). */
 enum {
     APP_APRS_POLL  = 0, /* runs the demodulator, starting RX first if needed;
+                           arg is an APP_APRS_POLL_* flag set;
                            returns the frames logged since power-on            */
     APP_APRS_BUSY  = 1, /* 1 while a slicer is inside a preamble or a frame    */
     APP_APRS_COUNT = 2, /* frames held in the log                             */
     APP_APRS_READ  = 3, /* arg: 0 = newest .. count - 1; out: app_aprs_frame_t */
     APP_APRS_CLEAR = 4, /* erases the log (two sector erases)                 */
+    /* APRS silent worker. JOB returns sizeof(app_aprs_tx_job_t) only
+     * during a resident-requested one-shot launch, otherwise APP_APRS_ERROR.
+     * GUARD is rechecked immediately before keying. DONE arg is 1 on-air, 0
+     * refused/invalid; the resident retains or completes the pending request. */
+    APP_APRS_TX_JOB   = 5,
+    APP_APRS_TX_GUARD = 6,
+    APP_APRS_TX_DONE  = 7,
+    /* Stop the app-started resident decoder before a direct app TX.  POLL
+     * with RESET_RX starts it cleanly again after the radio settles. */
+    APP_APRS_RX_STOP  = 8,
+    /* Identifier 1..99 only when the newest logged frame is an ACK addressed
+     * to this station, 0 otherwise.  arg and out are unused (API level 6). */
+    APP_APRS_ACK_ID   = 9,
 };
+#define APP_APRS_POLL_RESET_RX       0x01u
+#define APP_APRS_POLL_PRESERVE_UNREAD 0x02u
 #define APP_APRS_ERROR      (-1)
 #define APP_APRS_FRAME_MAX  330u   /* 10 addresses + control + PID + 256 info + FCS */
 
@@ -285,6 +340,76 @@ typedef struct {
 } app_aprs_frame_t;
 _Static_assert(sizeof(app_aprs_frame_t) == 334u,
                "app APRS frame layout must stay stable");
+
+enum {
+    APP_APRS_TX_JOB_BEACON = 1,
+    APP_APRS_TX_JOB_ACK    = 2,
+};
+typedef struct {
+    uint8_t kind;          /* APP_APRS_TX_JOB_*                                */
+    uint8_t id_len;        /* ACK only: 1..5                                   */
+    uint8_t source[7];     /* ACK only: encoded AX.25 source address           */
+    uint8_t id[5];         /* ACK only: message id, without '{'                */
+} app_aprs_tx_job_t;
+_Static_assert(sizeof(app_aprs_tx_job_t) == 14u,
+               "silent APRS job layout changed");
+
+/* RAM layout and stack probe (API level 5, sys_debug below).
+ *
+ * The static RAM ends with the APRS RX buffers, right below the stack:
+ *   ram_start .. static_end   .data and .bss: the stack must never reach it
+ *   static_end .. shared_end  the APRS RX buffers: the stack of an app may
+ *                             take them while RX is off
+ *   shared_end .. stack_top   free; the stack grows down from stack_top
+ * So the stack of an app that leaves APRS RX off may go down to static_end,
+ * and to shared_end only while RX runs (APRS RX).
+ *
+ * A firmware built with ENABLE_STACK_PROBE (debug builds) measures every app:
+ * the loader fills the RAM below the stack with a pattern before app_main and
+ * finds the lowest word changed when it returns: the app, the services it
+ * called and the interrupts that came in between. It is a lower bound: stack
+ * reserved but never written (a buffer partly filled) still looks free. */
+#define APP_DEBUG_VERSION 1u
+#define APP_PROBE_RECS    8u        /* launches kept, a power of two */
+
+#define APP_PROBE_VALID   0x01u     /* the record holds a launch                  */
+#define APP_PROBE_RX      0x02u     /* APRS RX ran: the limit is shared_end       */
+#define APP_PROBE_LIMIT   0x04u     /* the stack reached its limit (margin 0) and
+                                       may have gone past it                      */
+
+typedef struct {
+    uint8_t  slot;     /* the app's slot                                      */
+    uint8_t  flags;    /* APP_PROBE_*                                         */
+    uint16_t launch;   /* stack in use when app_main was called, bytes        */
+    uint16_t depth;    /* deepest stack below that point, bytes               */
+    uint16_t margin;   /* bytes the stack left above its limit                */
+} app_probe_rec_t;
+
+typedef struct {
+    uint16_t seq;      /* launches measured since power-on; the newest record
+                          is last[(seq - 1) % APP_PROBE_RECS]                 */
+    uint16_t reserved;
+    app_probe_rec_t last[APP_PROBE_RECS];
+    app_probe_rec_t worst[2];   /* smallest margin since power-on, or since the
+                                   app cleared the probe: [0] RX off, [1] RX on */
+} app_probe_t;
+
+typedef struct {
+    uint8_t     version;      /* APP_DEBUG_VERSION                            */
+    uint8_t     size;         /* sizeof(app_debug_t)                          */
+    uint16_t    reserved;
+    const void *ram_start;
+    const void *static_end;   /* __aprs_shared_start (Core/py32f071xb.ld)     */
+    const void *shared_end;   /* _ebss                                        */
+    const void *stack_top;    /* _estack                                      */
+    app_probe_t *probe;       /* NULL without ENABLE_STACK_PROBE; an app may
+                                 clear it (zeros)                             */
+} app_debug_t;
+_Static_assert(sizeof(app_probe_rec_t) == 8u &&
+               sizeof(app_probe_t) == 4u + 8u * (APP_PROBE_RECS + 2u) &&
+               sizeof(app_debug_t) == 24u &&
+               (APP_PROBE_RECS & (APP_PROBE_RECS - 1u)) == 0u,
+               "app debug layout must stay stable");
 
 _Static_assert(sizeof(app_beam_channel_t) == 44u,
                "BEAM ABI/wire channel layout changed");
@@ -636,7 +761,8 @@ typedef struct app_api {
      * level changes nothing. Returns the VFO's own power level. */
     uint8_t  (*tx_power)(uint8_t level);
 
-    /* ---- API level 4: live position from a connected K5Viewer host ----
+    /* ---- API level 4: live position (UV-K10 Pro onboard GNSS fix, else a
+     * connected K5Viewer host) ----
      * Returns false when no valid fix was received recently. Nothing is
      * persisted: applications keep their own stored position as fallback. */
     bool     (*gps_position)(app_gps_position_t *out);
@@ -702,15 +828,17 @@ typedef struct app_api {
      * which were being dropped anyway. CLEAR empties the queue (*count = 0)
      * and erases the log. */
     int32_t  (*rec_log)(uint8_t op, uint32_t arg, void *rec);
-    /* ---- API level 5: resident APRS RX (APP_APRS_* above) ----
+    /* ---- API level 5/6: resident APRS RX (APP_APRS_* above) ----
      * The firmware decodes APRS itself (app/aprs.c) and keeps every frame in
      * its APRS log, two sectors of the external flash: in the background when
      * the AprsRx setting is on, and while an app polls it. The loader stops
      * RX for every app (the PA4 capture and the RAM of its buffers become the
      * app's); the first POLL starts it again for this app, on its own: do not
      * open the PA4 capture (af_capture_*) as well. While RX runs, the stack
-     * must stay above the RX buffers: about 3 KiB below app_main's caller,
-     * where an app that leaves RX off has about 5 KiB.
+     * must stay above the RX buffers: about 2 KiB below app_main's caller
+     * on the UV-K10 Pro and 3 KiB on the UV-K1 / UV-K5 V3, where an app that
+     * leaves RX off has about 4.2 KiB and 5 KiB (the launcher already uses
+     * about 1 KiB; sys_debug gives the exact limits).
      *
      * POLL drains the samples taken since the previous call (53 ms of them
      * at most; older ones are lost) through the demodulator; a frame it
@@ -719,9 +847,20 @@ typedef struct app_api {
      * BUSY tells when a frame may be on its way, to keep slow work (the key
      * scan, a redraw) out of it as long as possible. READ walks the log to
      * the frame (a few ms at worst). After the app, RX goes on in the
-     * background if AprsRx is on, and stops otherwise. A build without
-     * resident APRS leaves the slot NULL. */
+     * background if AprsRx is on, and stops otherwise. RX_STOP lets an app
+     * suspend the decoder and its 9.6 kHz interrupt immediately before its
+     * own transmitter; POLL with RESET_RX restarts it. At level 6, ACK_ID
+     * exposes the already-decoded ID of a direct ACK without making an app
+     * read and parse the same frame again. A build without resident APRS
+     * leaves the slot NULL. */
     int32_t  (*aprs_ctl)(uint8_t op, uint32_t arg, void *out);
+
+    /* ---- API level 5: RAM layout and stack probe (app_debug_t above) ----
+     * Added within level 5: a level 5 firmware built before it has a shorter
+     * table, so check api_size before reading it:
+     *   api->api_size >= offsetof(app_api_t, sys_debug) + sizeof(void *)
+     * The layout is in every build; probe is NULL without ENABLE_STACK_PROBE. */
+    const app_debug_t *sys_debug;
 
 } app_api_t;
 
@@ -750,7 +889,8 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, radio_ctl) == 412u &&
                offsetof(app_api_t, rec_log) == 416u &&
                offsetof(app_api_t, aprs_ctl) == 420u &&
-               sizeof(app_api_t) == 424u,
+               offsetof(app_api_t, sys_debug) == 424u &&
+               sizeof(app_api_t) == 428u,
                "app_api_t is append-only: every edition shares this layout");
 
 /* Wrap-safe modular ordering for deadlines less than half a cycle-counter

@@ -9,7 +9,7 @@
  * app_overlay.c) is replicated here so this module stays self-contained.
  *
  * Every frame goes to the APRS log in the external flash; the APRS RX overlay
- * app shows it (aprs_ctl, API level 5) and runs this demodulator while it is
+ * app shows it (aprs_ctl, API levels 5 and 6) and runs this demodulator while it is
  * open: one demodulator, one store.
  */
 #include "app/aprs.h"
@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 #include "py32f0xx.h"
 #include "driver/bk4819.h"
 #include "driver/py25q16.h"
@@ -30,6 +31,7 @@
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 #include "apps/app_api.h"
 #include "apps/app_overlay.h"
+#include "apps/aprs_profile.h"
 #endif
 
 #if !(defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
@@ -377,6 +379,118 @@ static bool isUI(const uint8_t *f, uint16_t n)
     return (f[e] & 1u) && e + 2u < end && f[e + 1] == 0x03u && f[e + 2] == 0xF0u;
 }
 
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+static uint8_t s_message_ack;          /* ackNN of the newest frame, 0 if it is not
+                                          an ACK to this station (APP_APRS_ACK_ID) */
+static uint8_t s_tx_slot, s_tx_revision;   /* APRS TX's slot, at that slot revision */
+static bool    s_tx_known;
+
+/* The slot of APRS TX, whose profile holds this station's callsign; 0xFF when
+ * it is not installed. Looked up again after every install or removal. */
+static uint8_t aprs_tx_slot(void)
+{
+    const uint8_t revision = APP_SlotRevision();
+    if (s_tx_known && s_tx_revision == revision)
+        return s_tx_slot;
+    s_tx_known = true;
+    s_tx_revision = revision;
+    s_tx_slot = 0xFFu;
+    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
+        app_header_t h;
+        if (APP_ValidateSlot(slot, &h) == APP_OK &&
+            !memcmp(h.name, APRS_TX_APP_NAME, sizeof(APRS_TX_APP_NAME)) &&
+            h.asset_size >= APRS_PROFILE_LEN) {
+            s_tx_slot = slot;
+            break;
+        }
+    }
+    return s_tx_slot;
+}
+
+/* The addressee of a message to this station, as a message field pads it to
+ * 9 characters ("F4HWN-7  "): the callsign and SSID of the profile APRS TX
+ * sends with (aprs_profile.h, at offset 0 of its assets), else the callsign
+ * of the boot message with no SSID. The UV-K10 Pro looks it up the same way,
+ * in its APRS app. */
+static bool own_addressee(char out[9])
+{
+    uint8_t n = 0, ssid = 0;
+    const uint8_t slot = aprs_tx_slot();
+    if (slot < APP_SLOT_COUNT) {
+        uint8_t prefix[APRS_PROFILE_ROUTE + 1u];
+        uint8_t raw[1u + APRS_CALL_MAX];
+        const uint32_t base = APP_SLOT_BASE(slot) + APP_ASSET_OFFSET;
+        uint32_t magic;
+        PY25Q16_ReadBuffer(base, prefix, sizeof(prefix));
+        PY25Q16_ReadBuffer(base + APRS_PROFILE_CALL_LEN, raw, sizeof(raw));
+        memcpy(&magic, prefix, sizeof(magic));
+        if (magic == APRS_PROFILE_MAGIC && raw[0] <= APRS_CALL_MAX) {
+            ssid = prefix[APRS_PROFILE_ROUTE] & 15u;
+            for (; n < raw[0]; n++) {
+                const char c = (char)raw[n + 1u];
+                if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) {
+                    n = 0u;
+                    ssid = 0u;
+                    break;
+                }
+                out[n] = c;
+            }
+        }
+    }
+    if (!n) {
+        char raw[12];
+        PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE1_ADDR, raw, sizeof(raw));
+        for (uint8_t i = 0; i < sizeof(raw) && n < APRS_CALL_MAX; i++) {
+            char c = raw[i];
+            if (c == '\0' || (uint8_t)c == 0xFFu)
+                break;
+            if (c >= 'a' && c <= 'z')
+                c -= 32;
+            if (c == '/')
+                return false;
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+                out[n++] = c;
+        }
+    }
+    if (!n)
+        return false;
+    if (ssid) {
+        out[n++] = '-';
+        if (ssid >= 10u) {
+            out[n++] = '1';
+            ssid -= 10u;
+        }
+        out[n++] = (char)('0' + ssid);
+    }
+    while (n < 9u) out[n++] = ' ';
+    return true;
+}
+
+/* APP_APRS_ACK_ID: NN when this frame is an APRS message to this station
+ * whose text is "ackNN" (the ACK of a message it sent), else 0. The text is
+ * checked first: the callsign lookup reads the flash. Out of line, so that
+ * its stack is taken only for such a frame. */
+__attribute__((noinline))
+static void rx_ack(const uint8_t *buf, uint16_t n)
+{
+    s_message_ack = 0u;
+    const uint16_t end = (uint16_t)(n - 2u);
+    uint16_t address = 13u;
+    while (!(buf[address] & 1u) && address + 7u < end) address += 7u;
+    const uint16_t info = (uint16_t)(address + 3u);
+    if (info + 16u > end || buf[info] != ':' || buf[info + 10u] != ':' ||
+        buf[info + 11u] != 'a' || buf[info + 12u] != 'c' || buf[info + 13u] != 'k')
+        return;
+    const uint8_t tens  = (uint8_t)(buf[info + 14u] - '0');
+    const uint8_t units = (uint8_t)(buf[info + 15u] - '0');
+    char own[9];
+    if (tens >= 10u || units >= 10u ||
+        !own_addressee(own) || memcmp(buf + info + 1u, own, sizeof(own)) != 0)
+        return;
+    s_message_ack = (uint8_t)(tens * 10u + units);
+}
+#endif
+
 /* A good frame from a slicer: logged unless another slicer just gave it (the
  * same length and FCS within DUP_MS). */
 static void accept(const sl_t *m)
@@ -386,6 +500,9 @@ static void accept(const sl_t *m)
     const uint32_t t   = aprs_ms();
     if (!(s_rx && n == s_last_n && fcs == s_last_fcs && t - s_last_ms < DUP_MS)) {
         log_append(m->buf, n, BK4819_GetRSSI_dBm());   /* while the carrier is still up */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+        rx_ack(m->buf, n);
+#endif
         s_last_n   = n;
         s_last_fcs = fcs;
         s_rx++;
@@ -699,17 +816,27 @@ static int32_t log_read(uint32_t back, app_aprs_frame_t *out)
     return (int32_t)n;
 }
 
-/* The aprs_ctl service (API level 5, APP_APRS_* in app_api.h). */
+/* The aprs_ctl service (API levels 5 and 6, APP_APRS_* in app_api.h). The
+ * UV-K10 Pro's own, but for the one-shot beacon and ACK jobs: this firmware
+ * never asks for one, so TX_JOB and TX_DONE answer APP_APRS_ERROR and
+ * TX_GUARD 0, as the UV-K10 Pro does outside a job. */
 int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
 {
     switch (op) {
     case APP_APRS_POLL:
         /* The loader suspended RX for the app: this app asks for it. */
+        if (arg & APP_APRS_POLL_RESET_RX) {
+            /* After the app's own TX (APP_APRS_RX_STOP before it): a clean
+             * start, from a fresh demodulator. */
+            APRS_RxStop();
+            aprs_rx_start();
+        }
         if (!aprs_busy_elsewhere()) {
             aprs_rx_start();
             aprs_drain();
         }
-        s_seen = s_rx;                      /* APRS RX shows them: none unread */
+        if (!(arg & APP_APRS_POLL_PRESERVE_UNREAD))
+            s_seen = s_rx;                  /* APRS RX shows them: none unread */
         return s_rx;
     case APP_APRS_BUSY:
         return gAprsRxActive && aprs_busy();
@@ -722,8 +849,16 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
         PY25Q16_SectorErasePhysical(LOG_BASE + LOG_SECTOR);
         s_log.cur = 0;
         s_log.count = s_log.count_old = 0;
+        s_message_ack = 0u;
         return 0;
-    default:
+    case APP_APRS_TX_GUARD:
+        return 0;
+    case APP_APRS_RX_STOP:
+        APRS_RxStop();
+        return 0;
+    case APP_APRS_ACK_ID:
+        return s_message_ack;
+    default:                                /* TX_JOB, TX_DONE included */
         return APP_APRS_ERROR;
     }
 }

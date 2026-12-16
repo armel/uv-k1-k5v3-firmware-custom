@@ -2098,6 +2098,22 @@ static void app_screen_save(uint8_t slot, uint16_t asset_size, uint8_t *ws)
  * object from the launcher's stack frame.  Callbacks must also obey the ABI's
  * no-external-flash-write rule while entry() is running; the resume journal
  * and rec_log write without the sector cache, which is what that rule is for. */
+/* RAM layout for sys_debug (Core/py32f071xb.ld), in every build. This
+ * firmware has no stack probe (the UV-K10 Pro's ENABLE_STACK_PROBE): probe
+ * stays NULL, which app_api.h allows. */
+extern uint8_t __aprs_shared_start;
+extern uint8_t _ebss;
+extern uint8_t _estack;
+
+static const app_debug_t app_debug = {
+    .version    = APP_DEBUG_VERSION,
+    .size       = sizeof(app_debug_t),
+    .ram_start  = (const void *)0x20000000u,
+    .static_end = &__aprs_shared_start,
+    .shared_end = &_ebss,
+    .stack_top  = &_estack,
+};
+
 static const app_api_t app_api = {
     .abi_major        = APP_ABI_MAJOR,
     .api_level        = APP_API_LEVEL,
@@ -2224,6 +2240,7 @@ static const app_api_t app_api = {
 #ifdef ENABLE_FEAT_F4HWN_APRS
     .aprs_ctl            = APRS_Ctl,
 #endif
+    .sys_debug           = &app_debug,
 };
 
 /* Hand-off guards: a chain of apps that hand off to each other for ever (a
