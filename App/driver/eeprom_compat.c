@@ -72,6 +72,10 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
                                                 // Settings Version * 16 Bytes              0x00A160 -> 0x00A170
                                                 // Settings Mixed Scan Lists * 8 Bytes      0x00A170 -> 0x00A178
 
+    _MK_MAPPING(0x00A18E, 0x00A18E, 0x00A190),  // APRS RX at power-on + format marker
+                                                // (APRS_SETTING_ADDR, app/aprs.c), so CHIRP
+                                                // and AirCopy carry it with the settings
+
     _MK_MAPPING(0x010000, 0x00B000, 0x00B200),  // Calibration 512 Bytes!!!
 
     _MK_MAPPING(0x011000, 0x00C000, 0x00D000),  // Boot Logo sector (4 KB):
@@ -81,9 +85,6 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
 
     // Not mapped, for documentation only (the EEPROM API uses 16-bit
     // addresses and could not reach a 32 KB window anyway):
-    //
-    // 0x00A18E -> 0x00A190: APRS RX at power-on + format marker
-    //                       (APRS_SETTING_ADDR, app/aprs.c)
     //
     // 0x188000 -> 0x18A000: APRS RX log * 8 KB / 2 sectors
     //                       (ENABLE_FEAT_F4HWN_APRS, accessed directly by
@@ -147,8 +148,21 @@ static void AddrTranslate(uint16_t EEPROM_Addr, uint16_t Size, uint32_t *PY25Q16
         }
     }
 
+    // A hole ends where the next mapping starts: clip it there, so a read or
+    // write that crosses the hole still reaches that mapping (e.g. a CHIRP
+    // block at 0x00A180 must reach the APRS record at 0x00A18E).
+    uint32_t HoleEnd = (uint32_t)EEPROM_Addr + Size;
+    for (uint32_t i = 0, N = sizeof(ADDR_MAPPINGS) / sizeof(AddrMapping_t); i < N; i++)
+    {
+        const uint32_t From = ADDR_MAPPINGS[i].EEPROM_Addr;
+        if (From > EEPROM_Addr && From < HoleEnd)
+        {
+            HoleEnd = From;
+        }
+    }
+
     *PY25Q16_Addr_out = HOLE_ADDR;
-    *Size_out = Size;
+    *Size_out = (uint16_t)(HoleEnd - EEPROM_Addr);
     return;
 
 HIT:

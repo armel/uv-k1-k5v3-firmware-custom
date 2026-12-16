@@ -358,9 +358,10 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 #endif
 
 // Background APRS RX at power-on (app/aprs.c): on/off and a format marker at
-// 0xA18E..0xA18F, past the mapped settings (0xA178) and at the address the
-// UV-K10 Pro uses. Off when the marker is missing: listening keeps the radio
-// out of power save. Each config bank keeps its own.
+// 0xA18E..0xA18F, past the main settings window (0xA178) and at the address
+// the UV-K10 Pro uses. The EEPROM view maps it on its own, so CHIRP can edit
+// it. Off when the marker is missing: listening keeps the radio out of power
+// save. Each config bank keeps its own.
 #define APRS_SETTING_ADDR     0x00A18Eu
 #define APRS_SETTING_MAGIC    0xA7u
 
