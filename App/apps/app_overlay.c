@@ -1180,8 +1180,9 @@ extern uint64_t __aeabi_uidivmod(uint32_t n, uint32_t d);
  * One resident copy of the decimal formatter nearly every app carried: the
  * digits come out least significant first, one __aeabi_uidivmod each (GCC
  * would call the divide twice for u % 10 and u / 10), then are copied back in
- * order. Not NUL-terminated, returns the end. */
-static char *app_append_u32(char *dst, uint32_t u)
+ * order. Not NUL-terminated, returns the end. The Apps menu uses it too
+ * (app_menu.c). */
+char *APP_AppendU32(char *dst, uint32_t u)
 {
     char digits[10];
     char *p = digits + sizeof(digits);
@@ -1203,7 +1204,7 @@ static char *app_append_i32(char *dst, int32_t v)
         *dst++ = '-';
         u = 0u - u;
     }
-    return app_append_u32(dst, u);
+    return APP_AppendU32(dst, u);
 }
 
 /* ---- API level 3: the frequency as the main screen draws it ----
@@ -1218,7 +1219,7 @@ static void app_draw_frequency(uint32_t f_10hz, uint8_t x, uint8_t line)
     char s[16];
     const uint64_t mhz = __aeabi_uidivmod(f_10hz, 100000u);
     uint32_t rest = (uint32_t)(mhz >> 32);
-    char *o = app_append_u32(s, (uint32_t)mhz);
+    char *o = APP_AppendU32(s, (uint32_t)mhz);
     *o++ = '.';
     for (char *d = o + 5; d > o; ) {
         const uint64_t qr = __aeabi_uidivmod(rest, 10u);
@@ -2196,7 +2197,7 @@ static const app_api_t app_api = {
     .af_capture_close    = app_af_capture_close,
     .cycles_48mhz        = app_cycles_48mhz,
     .draw_frequency      = app_draw_frequency,
-    .append_u32          = app_append_u32,
+    .append_u32          = APP_AppendU32,
     /* Outside the block above: the hand-off is a loader service, available
      * wherever overlay apps are (this whole file), with or without the
      * system information; inside it, an app would call a NULL pointer. */

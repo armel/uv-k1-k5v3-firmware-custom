@@ -335,6 +335,10 @@ uint8_t APP_SlotErase(uint8_t slot, bool preserve_config);
 uint8_t APP_SlotErasePages(uint8_t slot);
 uint8_t APP_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len);
 
+/* u in decimal at dst, not NUL-terminated; returns the end (the apps'
+ * append_u32, also used by the Apps menu). */
+char *APP_AppendU32(char *dst, uint32_t u);
+
 /* Change token used by the modal Apps selector.  A completed host install is
  * published after validation; erasing a slot publishes directly. */
 uint8_t APP_SlotRevision(void);
