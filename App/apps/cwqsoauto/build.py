@@ -31,6 +31,6 @@ if size <= 4096:
  if quiet:
   # The line of ../app_report.sh: the code against its 4 KiB pages.
   pages = (size + 4095) // 4096
-  print(f"\r  ✅ {'CW QSO Auto':<13} {size:5d} B  ({size * 100 // (pages * 4096):3d}% of {pages * 4:2d} KB)  ->  CWQSOAuto.app")
+  print(f"\r  ✅ {'CW QSO Auto':<13} {size:6d} B  ({size * 100 // (pages * 4096):3d}% of {pages * 4:3d} KB)  ->  CWQSOAuto.app")
 else:
  raise SystemExit("Overlay exceeds 4096 bytes; no APP produced")

@@ -14,9 +14,9 @@
 # largest leafN.bin against the window). The header page and the assets come
 # on top in the pool: compile-app.sh's table gives them.
 #
-#   ✅ Sokoban        2588 B  ( 63% of  4 KB)  ->  Sokoban.app
-#   ✅ ACARS RX       3648 B  ( 29% of 12 KB)  ->  ACARSRX.app      (log 8 KB)
-#   ✅ Sonde         10562 B  ( 85% of 12 KB)  ->  Sonde.app        (paged · root 1268/1920 B · 5 leaves, largest 1992/2176 B)
+#   ✅ Sokoban         2588 B  ( 63% of   4 KB)  ->  Sokoban.app
+#   ✅ ACARS RX        3648 B  ( 29% of  12 KB)  ->  ACARSRX.app      (log 8 KB)
+#   ✅ Sonde          10562 B  ( 85% of  12 KB)  ->  Sonde.app        (paged · root 1268/1920 B · 5 leaves, largest 1992/2176 B)
 
 app_report() {
     local name=$1 app=$2 root_bin=${3:-}
@@ -39,10 +39,10 @@ app_report() {
     fi
     if (( log )); then extra="${extra:+$extra · }log $(( log * 4 )) KB"; fi
     if [ -n "$extra" ]; then
-        printf '\r  ✅ %-13s %5d B  (%3d%% of %2d KB)  ->  %-16s (%s)\n' \
+        printf '\r  ✅ %-13s %6d B  (%3d%% of %3d KB)  ->  %-16s (%s)\n' \
                "$name" "$code" "$pct" "$(( pages * 4 ))" "$(basename "$app")" "$extra"
     else
-        printf '\r  ✅ %-13s %5d B  (%3d%% of %2d KB)  ->  %s\n' \
+        printf '\r  ✅ %-13s %6d B  (%3d%% of %3d KB)  ->  %s\n' \
                "$name" "$code" "$pct" "$(( pages * 4 ))" "$(basename "$app")"
     fi
 }
