@@ -65,6 +65,8 @@ int printf_(const char* format, ...);
  * Tiny sprintf implementation
  * Due to security reasons (buffer overflow) YOU SHOULD CONSIDER USING (V)SNPRINTF INSTEAD!
  * \param buffer A pointer to the buffer where to store the formatted string. MUST be big enough to store the output!
+ *        With PRINTF_USE_MINIMAL (the firmware profile), buffer MUST NOT be NULL: sprintf(NULL, ...) does not
+ *        return the length there, it writes to address 0.
  * \param format A string that specifies the format of the output
  * \return The number of characters that are WRITTEN into the buffer, not counting the terminating null character
  */
@@ -81,6 +83,8 @@ int sprintf_(char* buffer, const char* format, ...);
  * \return The number of characters that COULD have been written into the buffer, not counting the terminating
  *         null character. A value equal or larger than count indicates truncation. Only when the returned value
  *         is non-negative and less than count, the string has been completely written.
+ *         With PRINTF_USE_MINIMAL, the firmware has no snprintf()/vsnprintf() caller: the first one links a
+ *         second formatter (the generic _vsnprintf() path) next to the direct sprintf() one.
  */
 #define snprintf  snprintf_
 #define vsnprintf vsnprintf_

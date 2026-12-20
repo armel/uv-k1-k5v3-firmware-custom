@@ -1729,7 +1729,15 @@ static bool SpectrumColumnAtOrAboveY(const uint8_t *topY, uint8_t x, uint8_t y)
 
 static uint8_t GetScanStepTextWidth()
 {
-    return (sprintf(NULL, "%u", GetScanStep() / 100) + 4) * 4; // "%u.%02uk", 4 px advance per char
+    uint32_t value = GetScanStep() / 100;
+    uint8_t digits = 1;
+
+    while (value >= 10u) {
+        value /= 10u;
+        digits++;
+    }
+
+    return (digits + 4u) * 4u; // "%u.%02uk", 4 px advance per char
 }
 
 static uint8_t GetBwTextWidth()

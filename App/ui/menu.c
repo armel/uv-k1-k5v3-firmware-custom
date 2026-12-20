@@ -1893,12 +1893,12 @@ void UI_DisplayMenu(void)
                 DCS_GetCtcssApprovedIndex(gSubMenuSelection - 1) : 
                 DCS_GetDcsApprovedIndex(gSubMenuSelection - 1);
                 
-            const uint8_t width = is_ctcs ? 2 : 3;
-
             if (approved_index != 0xFF) {
-                sprintf(top_right_badge, "%0*u/%02u", width, (unsigned)gSubMenuSelection, (unsigned)approved_index + 1);
+                sprintf(top_right_badge, is_ctcs ? "%02u/%02u" : "%03u/%02u",
+                        (unsigned)gSubMenuSelection, (unsigned)approved_index + 1);
             } else {
-                sprintf(top_right_badge, "%0*u/--", width, (unsigned)gSubMenuSelection);
+                sprintf(top_right_badge, is_ctcs ? "%02u/--" : "%03u/--",
+                        (unsigned)gSubMenuSelection);
             }
         }
     }
