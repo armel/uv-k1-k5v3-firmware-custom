@@ -56,9 +56,6 @@ void ACTION_Spectrum(void);
         void ACTION_Power_High(void);
         void ACTION_Remove_Offset(void);
     #endif
-    #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-        void ACTION_RxTxLog(void);
-    #endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER

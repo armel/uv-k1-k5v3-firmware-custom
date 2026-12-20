@@ -51,9 +51,6 @@
 #ifdef ENABLE_FEAT_F4HWN_BEAM
     #include "app/beam.h"
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    #include "app/rxtx_log.h"
-#endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     #include "app/foxhunt.h"
 #endif
@@ -70,6 +67,9 @@ static void ACTION_Beam(void);
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 static void ACTION_ToneCall(void);
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+static void ACTION_RxTxLog(void);
+#endif
 #endif
 
 #if defined(ENABLE_FMRADIO_EMBEDDED)
@@ -130,7 +130,8 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_BEAM] = &ACTION_Beam,
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* The action opens the RF Log app: none without overlay apps (Service). */
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_RXTX_LOG] = &ACTION_RxTxLog,
 #endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -185,6 +186,9 @@ bool ACTION_IsAvailable(uint8_t action)
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
 #ifdef ENABLE_FEAT_F4HWN_APRS
         case ACTION_OPT_APRS:     shortcut = APP_SHORTCUT_APRS;     break;
+#endif
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case ACTION_OPT_RXTX_LOG: shortcut = APP_SHORTCUT_RFLOG;    break;
 #endif
         default:                  return true;
     }
@@ -552,6 +556,14 @@ static void ACTION_ToneCall(void)
 {
     ACTION_LaunchApp(APP_SHORTCUT_TONECALL);
 }
+
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* RF LOG: the RF Log app, which shows the log whatever the RfLog setting. */
+static void ACTION_RxTxLog(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_RFLOG);
+}
+#endif
 #endif
 
 #if defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)

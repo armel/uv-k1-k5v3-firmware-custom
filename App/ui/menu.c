@@ -534,6 +534,9 @@ static const uint8_t CatRadio[]   = {
     MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR,
     MENU_MY_CALL,
     MENU_APRS, MENU_APRS_ACK, MENU_APRS_BCN,
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    MENU_RF_LOG,
+#endif
 };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
@@ -1243,6 +1246,9 @@ void UI_DisplayMenu(void)
         case MENU_APRS:
         case MENU_APRS_ACK:
         case MENU_APRS_BCN:
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+#endif
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;
 

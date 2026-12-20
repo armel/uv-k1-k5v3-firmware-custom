@@ -1361,6 +1361,22 @@ void SETTINGS_SaveMyCall(const char *call)
     PY25Q16_WriteBuffer(SETTINGS_MY_CALL_ADDR, buf, SETTINGS_MY_CALL_LEN, false);
 }
 
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* RfLog: on/off and a format marker; off without the marker. */
+bool SETTINGS_FetchRfLog(void)
+{
+    uint8_t rec[2];
+    PY25Q16_ReadBuffer(SETTINGS_RF_LOG_ADDR, rec, sizeof(rec));
+    return rec[1] == SETTINGS_RF_LOG_MAGIC && rec[0] == 1u;
+}
+
+void SETTINGS_SaveRfLog(bool on)
+{
+    const uint8_t rec[2] = { on ? 1u : 0u, SETTINGS_RF_LOG_MAGIC };
+    PY25Q16_WriteBuffer(SETTINGS_RF_LOG_ADDR, rec, sizeof(rec), false);
+}
+#endif
+
 /* The APRS options: packed flags and a format marker. The legacy record held
  * only AprsRx, as byte 0. */
 uint8_t SETTINGS_FetchAprsOptions(void)

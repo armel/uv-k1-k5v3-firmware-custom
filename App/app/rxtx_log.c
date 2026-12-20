@@ -3,33 +3,34 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+/*
+ * RX/TX log: every RX and TX session goes to a ring of 32-byte entries in
+ * external flash while the RfLog setting is on. K5Viewer exports it, and the
+ * RF Log overlay app reads and clears it through RXTX_LOG_AppCtl (rflog_ctl,
+ * API level 7). The firmware has no screen of its own for it.
+ */
+
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
 
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>
 
-#include "app/common.h"
-#include "app/generic.h"
 #include "app/rxtx_log.h"
-#include "audio.h"
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#include "apps/app_api.h"
+#endif
 #include "driver/bk4819.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
 #include "driver/mb_flash.h"
 #endif
 #include "driver/py25q16.h"
-#include "driver/st7565.h"
-#include "external/printf/printf.h"
-#include "fw_assets.h"
 #include "helper/battery.h"
 #include "misc.h"
 #include "settings.h"
-#include "ui/helper.h"
-#include "ui/menu.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
 #include "ui/multiboot.h"
 #endif
-#include "ui/ui.h"
 
 #define RXTX_LOG_FLASH_BASE          0x018000u
 #define RXTX_LOG_FLASH_SECTOR_SIZE   0x1000u
@@ -37,10 +38,6 @@
 #define RXTX_LOG_FLASH_SIZE          (RXTX_LOG_FLASH_SECTOR_SIZE * RXTX_LOG_FLASH_SECTOR_COUNT)
 #define RXTX_LOG_FLASH_END           (RXTX_LOG_FLASH_BASE + RXTX_LOG_FLASH_SIZE)
 #define RXTX_LOG_SLOT_COUNT          (RXTX_LOG_FLASH_SIZE / sizeof(RXTX_LogFlashEntry_t))
-#define RXTX_LOG_VIEW_CACHE_COUNT    7u
-#define RXTX_LOG_VIEW_SCAN_BUDGET    8u
-#define RXTX_LOG_VIEW_ANCHOR_STRIDE  32u
-#define RXTX_LOG_VIEW_ANCHOR_COUNT   ((RXTX_LOG_SLOT_COUNT + RXTX_LOG_VIEW_ANCHOR_STRIDE - 1u) / RXTX_LOG_VIEW_ANCHOR_STRIDE)
 #define RXTX_LOG_ENTRY_COMMIT        0xA5u
 #define RXTX_LOG_CHANNEL_NONE        0xFFFFu
 #define RXTX_LOG_FLAG_TX             (1u << 0)
@@ -49,21 +46,27 @@
 #define RXTX_LOG_FLAG_SESSION        (1u << 3)
 // Bits 5..7 store config bank + 1; zero identifies legacy untagged rows.
 #define RXTX_LOG_CONFIG_BANK_SHIFT   5u
-#define RXTX_LOG_FILTER_ALL          0u
-#define RXTX_LOG_FILTER_RX           1u
-#define RXTX_LOG_FILTER_TX           2u
 #define RXTX_LOG_SMETER_UNKNOWN      0xFFu
 // battVolt stores centivolts above 6.00 V, saturating at 8.54 V (254).
 #define RXTX_LOG_BATT_UNKNOWN        0xFFu
 #define RXTX_LOG_BATT_OFFSET         600u
-#define RXTX_LOG_DETAIL_DURATION     0u
-#define RXTX_LOG_DETAIL_SMETER       1u
-#define RXTX_LOG_DETAIL_BATT         2u
+
+// The fields written by RXTX_LOG_WriteEntry(), in flash order: the prefix of
+// RXTX_LogFlashEntry_t up to and including battVolt, copied in one pass. The
+// channel name is not stored: it is resolved from `channel` when exported.
+typedef struct {
+    uint32_t frequency;
+    uint32_t trafficSeq;
+    uint16_t durationSeconds;
+    uint16_t channel;
+    uint8_t  flags;
+    uint8_t  sMeter;
+    uint8_t  battVolt;
+} RXTX_LogEntry_t;
 
 typedef struct __attribute__((packed)) {
-    // Display fields come first: they form the prefix mirrored by
-    // RXTX_LogEntry_t and copied to the view cache in one pass. Scan-only
-    // fields (sequence) sit past the prefix so RAM does not carry them.
+    // The fields of RXTX_LogEntry_t come first, so it is copied in one pass.
+    // Scan-only fields (sequence) sit past that prefix.
     uint32_t frequency;
     uint32_t trafficSeq;
     uint16_t durationSeconds;
@@ -85,7 +88,21 @@ static_assert(sizeof(RXTX_LogFlashEntry_t) == 32);
 static_assert(offsetof(RXTX_LogFlashEntry_t, sequence) % 4 == 0);
 static_assert((RXTX_LOG_FLASH_BASE % RXTX_LOG_FLASH_SECTOR_SIZE) == 0);
 static_assert(RXTX_LOG_FLASH_END == 0x020000u);
-static_assert(RXTX_LOG_VIEW_ANCHOR_COUNT <= 32);
+// The slot arithmetic of RXTX_LOG_AppWalk() wraps with a mask.
+static_assert((RXTX_LOG_SLOT_COUNT & (RXTX_LOG_SLOT_COUNT - 1u)) == 0);
+#ifdef PY25Q16_BANK_SHARED_FROM
+// Above the config banks: physical and bank-mapped addresses are the same, so
+// RXTX_LOG_Clear() may erase with PY25Q16_SectorErasePhysical().
+static_assert(RXTX_LOG_FLASH_BASE >= PY25Q16_BANK_SHARED_FROM);
+#endif
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+static_assert(RXTX_LOG_SLOT_COUNT == APP_RFLOG_SLOTS);
+static_assert(RXTX_LOG_FLAG_TX == APP_RFLOG_TX &&
+              RXTX_LOG_FLAG_MONITOR == APP_RFLOG_MONITOR &&
+              RXTX_LOG_FLAG_SESSION == APP_RFLOG_SESSION);
+static_assert(RXTX_LOG_CHANNEL_NONE == APP_RFLOG_NO_CHANNEL &&
+              RXTX_LOG_BATT_UNKNOWN == APP_RFLOG_BATT_UNKNOWN);
+#endif
 
 #define RXTX_LOG_ENTRY_COPY_SIZE offsetof(RXTX_LogFlashEntry_t, pad)
 
@@ -102,34 +119,8 @@ static_assert(RXTX_LOG_K5VIEWER_PACKET_SIZE == 1629);
 static_assert(RXTX_LOG_K5VIEWER_HISTORY_PACKET_SIZE == 1600);
 #endif
 
-static RXTX_LogEntry_t gViewCache[RXTX_LOG_VIEW_CACHE_COUNT];
-static uint16_t        gViewCacheStart;
-static uint8_t         gViewCacheCount;
-static uint8_t         gViewCacheFilter;
-static bool            gViewCacheHasOlder;
-static bool            gViewCacheComplete;
-static bool            gViewScanActive;
-static uint16_t        gViewScanSlot;
-static uint16_t        gViewScanScanned;
-static uint16_t        gViewScanSkip;
-static uint16_t        gViewScanIndex;
-static uint16_t        gViewAnchorSlots[RXTX_LOG_VIEW_ANCHOR_COUNT];
-static uint32_t        gViewAnchorMask;
-static uint8_t         gViewAnchorFilter;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-// Wrap-around scrolling state: cycling UP past the first row (or DOWN past
-// the last) requires discovering the total row count with a dedicated scan.
-static bool            gViewCacheCircular;
-static bool            gViewScanDiscoverTotal;
-static bool            gViewScanWrapped;
-static bool            gViewTotalKnown;
-static bool            gViewWrapPending;
-static uint16_t        gViewTotalRows;
-#endif
-static bool            gClearActive;
-static bool            gClearConfirmActive;
-static uint8_t         gClearSector;
-static bool            gMenuClearHandled;
+static bool            gEnabled;        // the RfLog setting
+static bool            gLastIsMarker;   // the newest stored entry is a session marker
 static bool            gLogHasTraffic;
 static uint32_t        gNextSequence;
 static uint32_t        gNextTrafficSequence;
@@ -144,17 +135,9 @@ static uint8_t         gSessionSMeter;
 static uint8_t         gSessionBattVolt;
 static bool            gSuspended;
 
-static uint16_t        gLogCursor;
-static uint8_t         gLogFilter;
-static uint8_t         gLogDetailMode;
-
 bool RXTX_LOG_IsEnabled(void)
 {
-    return gEeprom.KEY_1_SHORT_PRESS_ACTION == ACTION_OPT_RXTX_LOG ||
-           gEeprom.KEY_1_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG ||
-           gEeprom.KEY_2_SHORT_PRESS_ACTION == ACTION_OPT_RXTX_LOG ||
-           gEeprom.KEY_2_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG ||
-           gEeprom.KEY_M_LONG_PRESS_ACTION  == ACTION_OPT_RXTX_LOG;
+    return gEnabled;
 }
 
 static void RXTX_LOG_ResetActiveSession(void)
@@ -201,16 +184,7 @@ static bool RXTX_LOG_IsBlankFlashEntry(const RXTX_LogFlashEntry_t *entry)
     return true;
 }
 
-static bool RXTX_LOG_IsTx(const RXTX_LogEntry_t *entry)
-{
-    return (entry->flags & RXTX_LOG_FLAG_TX) != 0;
-}
-
-static bool RXTX_LOG_IsSessionMarker(const RXTX_LogEntry_t *entry)
-{
-    return (entry->flags & RXTX_LOG_FLAG_SESSION) != 0;
-}
-
+// name[11]: up to 10 characters and the NUL.
 static void RXTX_LOG_FetchChannelName(char *name, uint16_t channel, uint8_t flags)
 {
     name[0] = 0;
@@ -244,25 +218,12 @@ static bool RXTX_LOG_IsTrafficFlags(uint8_t flags)
     return (flags & RXTX_LOG_FLAG_SESSION) == 0;
 }
 
-static bool RXTX_LOG_MatchesFlags(uint8_t flags)
+// Traffic rows older than the RXTX_LOG_VISIBLE_COUNT newest are not shown.
+// inline: a build with neither K5Viewer nor overlay apps does not use it.
+static inline bool RXTX_LOG_IsPastVisible(const RXTX_LogFlashEntry_t *entry)
 {
-    if ((flags & RXTX_LOG_FLAG_SESSION) != 0)
-        return gLogFilter == RXTX_LOG_FILTER_ALL;
-
-    if (gLogFilter == RXTX_LOG_FILTER_RX)
-        return (flags & RXTX_LOG_FLAG_TX) == 0;
-
-    if (gLogFilter == RXTX_LOG_FILTER_TX)
-        return (flags & RXTX_LOG_FLAG_TX) != 0;
-
-    return true;
-}
-
-const char *RXTX_LOG_GetFilterName(void)
-{
-    static const char *const filterNames[] = {"ALL", "RX", "TX"};
-
-    return filterNames[gLogFilter];
+    return RXTX_LOG_IsTrafficFlags(entry->flags) &&
+           (gNextTrafficSequence - 1u - entry->trafficSeq) >= RXTX_LOG_VISIBLE_COUNT;
 }
 
 static void RXTX_LOG_UpdateSessionMeters(void)
@@ -308,394 +269,20 @@ static uint16_t RXTX_LOG_PreviousSlot(uint16_t slot)
     return slot == 0 ? (uint16_t)(RXTX_LOG_SLOT_COUNT - 1u) : (uint16_t)(slot - 1u);
 }
 
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 static uint16_t RXTX_LOG_NextSlot(uint16_t slot)
 {
     return (uint16_t)(slot + 1u) >= RXTX_LOG_SLOT_COUNT ? 0 : (uint16_t)(slot + 1u);
 }
-
-static void RXTX_LOG_StartViewCacheScan(uint16_t start, bool circular, bool discoverTotal);
-
-static void RXTX_LOG_StartCursorView(uint16_t cursor)
-{
-    gLogCursor = cursor;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    gViewWrapPending = false;
-    RXTX_LOG_StartViewCacheScan(cursor,
-        gViewTotalKnown &&
-        gViewTotalRows > 0 &&
-        cursor < gViewTotalRows &&
-        (uint16_t)(cursor + RXTX_LOG_VIEW_CACHE_COUNT) > gViewTotalRows,
-        false);
-#else
-    RXTX_LOG_StartViewCacheScan(cursor, false, false);
 #endif
-}
-
-static void RXTX_LOG_InvalidateViewAnchors(void)
-{
-    gViewAnchorMask = 0;
-    gViewAnchorFilter = 0xFFu;
-}
-
-static void RXTX_LOG_EnsureViewAnchors(void)
-{
-    if (gViewAnchorFilter == gLogFilter)
-        return;
-
-    gViewAnchorMask = 0;
-    gViewAnchorFilter = gLogFilter;
-}
-
-static void RXTX_LOG_RecordViewAnchor(uint16_t indexFromNewest, uint16_t slot)
-{
-    if ((indexFromNewest % RXTX_LOG_VIEW_ANCHOR_STRIDE) != 0)
-        return;
-
-    const uint16_t anchor = indexFromNewest / RXTX_LOG_VIEW_ANCHOR_STRIDE;
-    if (anchor >= RXTX_LOG_VIEW_ANCHOR_COUNT)
-        return;
-
-    gViewAnchorSlots[anchor] = slot;
-    gViewAnchorMask |= (uint32_t)(1u << anchor);
-}
-
-static bool RXTX_LOG_FindViewAnchor(uint16_t indexFromNewest, uint16_t *anchorIndex, uint16_t *slot)
-{
-    uint16_t anchor = indexFromNewest / RXTX_LOG_VIEW_ANCHOR_STRIDE;
-    if (anchor >= RXTX_LOG_VIEW_ANCHOR_COUNT)
-        anchor = RXTX_LOG_VIEW_ANCHOR_COUNT - 1u;
-
-    do {
-        if ((gViewAnchorMask & (uint32_t)(1u << anchor)) != 0) {
-            *anchorIndex = (uint16_t)(anchor * RXTX_LOG_VIEW_ANCHOR_STRIDE);
-            *slot = gViewAnchorSlots[anchor];
-            return true;
-        }
-    } while (anchor-- > 0);
-
-    return false;
-}
-
-static void RXTX_LOG_InvalidateViewCache(void)
-{
-    gViewCacheStart    = 0xFFFFu;
-    gViewCacheCount    = 0;
-    gViewCacheFilter   = 0xFFu;
-    gViewCacheHasOlder = false;
-    gViewCacheComplete = false;
-    gViewScanActive    = false;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    gViewCacheCircular = false;
-    gViewTotalKnown    = false;
-    gViewWrapPending   = false;
-    gViewScanDiscoverTotal = false;
-    gViewScanWrapped   = false;
-#endif
-    RXTX_LOG_InvalidateViewAnchors();
-}
-
-static void RXTX_LOG_NextFilter(void)
-{
-    gLogFilter++;
-    if (gLogFilter > RXTX_LOG_FILTER_TX)
-        gLogFilter = RXTX_LOG_FILTER_ALL;
-
-    gLogCursor = 0;
-    RXTX_LOG_InvalidateViewCache();
-    gUpdateStatus = true;
-    gUpdateDisplay = true;
-}
 
 static void RXTX_LOG_ResetLogCounters(void)
 {
-    gClearSector         = 0;
     gLogHasTraffic       = false;
+    gLastIsMarker        = false;
     gNextSequence        = 0;
     gNextTrafficSequence = 0;
     gNextFlashAddress    = RXTX_LOG_FLASH_BASE;
-    RXTX_LOG_InvalidateViewCache();
-}
-
-static void RXTX_LOG_StartClear(void)
-{
-    if (gClearActive)
-        return;
-
-    gClearActive        = true;
-    gClearConfirmActive = false;
-    gSessionActive      = false;
-    gLogCursor          = 0;
-    RXTX_LOG_ResetLogCounters();
-}
-
-static void RXTX_LOG_CancelClearConfirm(void)
-{
-    if (!gClearConfirmActive)
-        return;
-
-    gClearConfirmActive = false;
-    gUpdateDisplay = true;
-}
-
-static void RXTX_LOG_StepClear(void)
-{
-    if (!gClearActive)
-        return;
-
-    PY25Q16_SectorErase(RXTX_LOG_FLASH_BASE + ((uint32_t)gClearSector * RXTX_LOG_FLASH_SECTOR_SIZE));
-
-    gClearSector++;
-    if (gClearSector >= RXTX_LOG_FLASH_SECTOR_COUNT) {
-        gClearActive = false;
-        RXTX_LOG_ResetLogCounters();
-    }
-}
-
-static uint16_t RXTX_LOG_PageStart(uint16_t indexFromNewest)
-{
-    if (indexFromNewest >= RXTX_LOG_SLOT_COUNT)
-        indexFromNewest = RXTX_LOG_SLOT_COUNT - 1u;
-
-    return indexFromNewest;
-}
-
-static bool RXTX_LOG_AlignLastViewPage(void)
-{
-    if (gViewScanActive ||
-        !gViewCacheComplete ||
-        gViewCacheHasOlder ||
-        gViewCacheCount == 0)
-        return false;
-
-    if (gViewCacheCount >= RXTX_LOG_VIEW_CACHE_COUNT) {
-        if (gLogCursor == gViewCacheStart)
-            return false;
-        gLogCursor = gViewCacheStart;
-        return true;
-    }
-
-    const uint16_t missingRows = RXTX_LOG_VIEW_CACHE_COUNT - gViewCacheCount;
-    const uint16_t start = gViewCacheStart > missingRows ? (uint16_t)(gViewCacheStart - missingRows) : 0;
-    if (start == gViewCacheStart)
-        return false;
-
-    gLogCursor = start;
-    RXTX_LOG_StartViewCacheScan(start, false, false);
-    return true;
-}
-
-static void RXTX_LOG_StopViewScan(void)
-{
-    gViewScanActive    = false;
-    gViewCacheComplete = true;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    gViewScanDiscoverTotal = false;
-#endif
-}
-
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-static bool RXTX_LOG_TryWrapViewCacheScan(void)
-{
-    if (!gViewCacheCircular ||
-        gViewScanWrapped ||
-        !gViewTotalKnown ||
-        gViewCacheCount >= RXTX_LOG_VIEW_CACHE_COUNT ||
-        gViewScanIndex < gViewTotalRows)
-        return false;
-
-    gViewScanWrapped = true;
-    gViewScanSlot = RXTX_LOG_AddressToSlot(gNextFlashAddress);
-    gViewScanScanned = 0;
-    gViewScanSkip = 0;
-    gViewScanIndex = 0;
-    return true;
-}
-#endif
-
-static void RXTX_LOG_StepViewCacheScan(void)
-{
-    uint8_t budget = RXTX_LOG_VIEW_SCAN_BUDGET;
-    bool capReached = false;
-
-    while (gViewScanActive && budget-- > 0 && gViewScanScanned < RXTX_LOG_SLOT_COUNT) {
-        RXTX_LogFlashEntry_t flashEntry;
-
-        gViewScanSlot = RXTX_LOG_PreviousSlot(gViewScanSlot);
-        gViewScanScanned++;
-
-        PY25Q16_ReadBuffer(RXTX_LOG_SlotToAddress(gViewScanSlot), &flashEntry, sizeof(flashEntry));
-        if (RXTX_LOG_IsBlankFlashEntry(&flashEntry)) {
-            gViewScanScanned = RXTX_LOG_SLOT_COUNT;
-            break;
-        }
-
-        if (!RXTX_LOG_IsValidFlashEntry(&flashEntry) ||
-            !RXTX_LOG_MatchesFlags(flashEntry.flags))
-            continue;
-
-        if (RXTX_LOG_IsTrafficFlags(flashEntry.flags) &&
-            (gNextTrafficSequence - 1u - flashEntry.trafficSeq) >= RXTX_LOG_VISIBLE_COUNT) {
-            capReached = true;
-            RXTX_LOG_StopViewScan();
-            break;
-        }
-
-        RXTX_LOG_RecordViewAnchor(gViewScanIndex, gViewScanSlot);
-
-        if (gViewScanSkip > 0) {
-            gViewScanSkip--;
-            gViewScanIndex++;
-            continue;
-        }
-
-        if (gViewCacheCount < RXTX_LOG_VIEW_CACHE_COUNT) {
-            memcpy(&gViewCache[gViewCacheCount], &flashEntry, RXTX_LOG_ENTRY_COPY_SIZE);
-            gViewCacheCount++;
-        } else {
-            gViewCacheHasOlder = true;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-            if (!gViewScanDiscoverTotal) {
-                RXTX_LOG_StopViewScan();
-                break;
-            }
-#else
-            RXTX_LOG_StopViewScan();
-            break;
-#endif
-        }
-
-        gViewScanIndex++;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        if (RXTX_LOG_TryWrapViewCacheScan())
-            continue;
-#endif
-    }
-
-    if (gViewScanScanned >= RXTX_LOG_SLOT_COUNT || capReached) {
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        if (!gViewScanWrapped) {
-            gViewTotalRows  = gViewScanIndex;
-            gViewTotalKnown = gViewTotalRows > 0;
-        }
-
-        if (gViewWrapPending) {
-            gViewWrapPending = false;
-            if (gViewTotalRows > 1u) {
-                RXTX_LOG_StartCursorView(gViewTotalRows - 1u);
-                return;
-            }
-        }
-
-        if (RXTX_LOG_TryWrapViewCacheScan())
-            return;
-#endif
-
-        RXTX_LOG_StopViewScan();
-
-#ifndef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        // A jump-to-end aims past the last row on purpose: when the whole
-        // scan was spent skipping, the leftover skip locates the actual
-        // last row, so retarget the view there.
-        if (gViewCacheCount == 0 &&
-            gViewScanSkip > 0 &&
-            gViewScanSkip < gViewCacheStart) {
-            RXTX_LOG_StartCursorView((uint16_t)(gViewCacheStart - gViewScanSkip - 1u));
-            return;
-        }
-#endif
-    }
-
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    if (!gViewCacheCircular && RXTX_LOG_AlignLastViewPage())
-        return;
-#else
-    if (RXTX_LOG_AlignLastViewPage())
-        return;
-#endif
-}
-
-static void RXTX_LOG_StartViewCacheScan(uint16_t start, bool circular, bool discoverTotal)
-{
-    uint16_t anchorIndex;
-    uint16_t anchorSlot;
-
-    start = RXTX_LOG_PageStart(start);
-    RXTX_LOG_EnsureViewAnchors();
-
-    gViewCacheStart    = start;
-    gViewCacheCount    = 0;
-    gViewCacheFilter   = gLogFilter;
-    gViewCacheHasOlder = false;
-    gViewCacheComplete = false;
-    gViewScanActive    = false;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    gViewCacheCircular     = circular;
-    gViewScanDiscoverTotal = discoverTotal;
-    gViewScanWrapped       = false;
-#else
-    (void)circular;
-    (void)discoverTotal;
-#endif
-
-    if (gNextSequence == 0) {
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        gViewWrapPending = false;
-        gViewScanDiscoverTotal = false;
-#endif
-        gViewCacheComplete = true;
-        return;
-    }
-
-    if (RXTX_LOG_FindViewAnchor(start, &anchorIndex, &anchorSlot)) {
-        gViewScanSlot  = RXTX_LOG_NextSlot(anchorSlot);
-        gViewScanSkip  = start - anchorIndex;
-        gViewScanIndex = anchorIndex;
-    } else {
-        gViewScanSlot  = RXTX_LOG_AddressToSlot(gNextFlashAddress);
-        gViewScanSkip  = start;
-        gViewScanIndex = 0;
-    }
-
-    gViewScanScanned = 0;
-    gViewScanActive  = true;
-}
-
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-static void RXTX_LOG_RequestWrapToLast(void)
-{
-    gViewWrapPending = true;
-
-    if (gViewScanActive &&
-        gViewCacheFilter == gLogFilter &&
-        gViewCacheStart == 0 &&
-        !gViewCacheCircular) {
-        gViewScanDiscoverTotal = true;
-        return;
-    }
-
-    RXTX_LOG_StartViewCacheScan(0, false, true);
-}
-#endif
-
-static void RXTX_LOG_GoToLastRow(void)
-{
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-    if (gViewTotalKnown && gViewTotalRows > 1u)
-        RXTX_LOG_StartCursorView(gViewTotalRows - 1u);
-    else
-        RXTX_LOG_RequestWrapToLast();
-#else
-    // Aim past the end; the scan-completion retarget in StepViewCacheScan
-    // snaps the cursor back to the last existing row.
-    RXTX_LOG_StartCursorView(RXTX_LOG_SLOT_COUNT - 1u);
-#endif
-}
-
-static bool RXTX_LOG_ViewCacheCovers(uint16_t indexFromNewest)
-{
-    return gViewCacheFilter == gLogFilter &&
-           indexFromNewest >= gViewCacheStart &&
-           indexFromNewest < (uint16_t)(gViewCacheStart + gViewCacheCount);
 }
 
 static bool RXTX_LOG_SlotIsBlank(uint32_t address)
@@ -748,10 +335,17 @@ static void RXTX_LOG_WriteEntry(const RXTX_LogEntry_t *src)
     PY25Q16_WriteBuffer(gNextFlashAddress, &entry, sizeof(entry), false);
     PY25Q16_WriteBuffer(gNextFlashAddress + sizeof(entry) - 1u, &commit, 1, false);
     RXTX_LOG_AdvanceFlashAddress();
+    gLastIsMarker = (src->flags & RXTX_LOG_FLAG_SESSION) != 0;
 }
 
+// A separator before the first row of a power-on or of a RfLog switch-on.
+// Skipped when the log already ends with one (repeated reboots with no RX/TX
+// in between), to avoid stacking empty separators.
 static void RXTX_LOG_WriteSessionMarker(void)
 {
+    if (gLastIsMarker)
+        return;
+
     RXTX_LogEntry_t entry;
 
     memset(&entry, 0, sizeof(entry));
@@ -764,33 +358,6 @@ static void RXTX_LOG_WriteSessionMarker(void)
     entry.battVolt = RXTX_LOG_BATT_UNKNOWN;
 
     RXTX_LOG_WriteEntry(&entry);
-    RXTX_LOG_InvalidateViewCache();
-}
-
-static void RXTX_LOG_EnsureViewCache(void)
-{
-    const uint16_t pageStart = RXTX_LOG_PageStart(gLogCursor);
-
-    if (gViewCacheFilter == gLogFilter &&
-        gViewCacheStart == pageStart &&
-        (gViewScanActive ||
-         gViewCacheComplete ||
-         RXTX_LOG_ViewCacheCovers(gLogCursor)))
-        return;
-
-    RXTX_LOG_StartCursorView(gLogCursor);
-}
-
-static bool RXTX_LOG_GetFilteredEntry(uint16_t indexFromNewest, RXTX_LogEntry_t *entry)
-{
-    if (indexFromNewest >= RXTX_LOG_SLOT_COUNT)
-        return false;
-
-    if (!RXTX_LOG_ViewCacheCovers(indexFromNewest))
-        return false;
-
-    *entry = gViewCache[indexFromNewest - gViewCacheStart];
-    return true;
 }
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER
@@ -813,7 +380,6 @@ uint32_t RXTX_LOG_K5ViewerSignature(void)
 
     hash = RXTX_LOG_K5ViewerMix(hash, RXTX_LOG_IsEnabled());
     hash = RXTX_LOG_K5ViewerMix(hash, gSessionActive);
-    hash = RXTX_LOG_K5ViewerMix(hash, gClearActive);
     hash = RXTX_LOG_K5ViewerMix(hash, gLogHasTraffic);
     hash = RXTX_LOG_K5ViewerMix(hash, gNextTrafficSequence);
     hash = RXTX_LOG_K5ViewerMix(hash, gSessionFlags);
@@ -885,8 +451,7 @@ static uint32_t RXTX_LOG_SendK5ViewerRows(uint32_t beforeSeq, uint8_t count,
             if (!RXTX_LOG_IsValidFlashEntry(&flashEntry))
                 continue;
 
-            if (RXTX_LOG_IsTrafficFlags(flashEntry.flags) &&
-                (gNextTrafficSequence - 1u - flashEntry.trafficSeq) >= RXTX_LOG_VISIBLE_COUNT) {
+            if (RXTX_LOG_IsPastVisible(&flashEntry)) {
                 trafficLimitReached = true;
                 break;
             }
@@ -933,8 +498,6 @@ void RXTX_LOG_SendK5ViewerPacket(void (*send)(const uint8_t *data, uint16_t size
         header[1] |= RXTX_LOG_K5VIEWER_STATUS_ACTIVE;
     if (gLogHasTraffic)
         header[1] |= RXTX_LOG_K5VIEWER_STATUS_HAS_TRAFFIC;
-    if (gClearActive)
-        header[1] |= RXTX_LOG_K5VIEWER_STATUS_CLEARING;
     send(header, sizeof(header));
 
     row.frequency       = gSessionFrequency;
@@ -964,7 +527,7 @@ uint32_t RXTX_LOG_SendK5ViewerHistoryPage(uint32_t beforeSeq, void (*send)(const
 
 static void RXTX_LOG_CaptureSession(uint8_t flags, const VFO_Info_t *vfo)
 {
-    if (gSuspended || !RXTX_LOG_IsEnabled() || vfo == NULL || gClearActive)
+    if (gSuspended || !gEnabled || vfo == NULL)
         return;
 
     const uint32_t frequency = (flags & RXTX_LOG_FLAG_TX) ? vfo->pTX->Frequency : vfo->pRX->Frequency;
@@ -1000,20 +563,13 @@ void RXTX_LOG_Init(void)
     bool found = false;
     bool foundTraffic = false;
 
-    gLogCursor        = 0;
-    gLogFilter        = RXTX_LOG_FILTER_ALL;
+    gEnabled          = SETTINGS_FetchRfLog();
     gSessionActive    = false;
     gSuspended        = false;
     gSessionSMeter    = RXTX_LOG_SMETER_UNKNOWN;
     gSessionBattVolt  = RXTX_LOG_BATT_UNKNOWN;
-    gClearActive        = false;
-    gClearConfirmActive = false;
-    gClearSector        = 0;
-    gMenuClearHandled   = false;
-    gLogDetailMode      = RXTX_LOG_DETAIL_DURATION;
-    gLogHasTraffic      = false;
-    gNextFlashAddress   = RXTX_LOG_FLASH_BASE;
-    RXTX_LOG_InvalidateViewCache();
+    gLogHasTraffic    = false;
+    gNextFlashAddress = RXTX_LOG_FLASH_BASE;
 
     for (uint32_t address = RXTX_LOG_FLASH_BASE; address < RXTX_LOG_FLASH_END; address += sizeof(RXTX_LogFlashEntry_t)) {
         RXTX_LogFlashEntry_t flashEntry;
@@ -1048,12 +604,42 @@ void RXTX_LOG_Init(void)
     }
 
     gNextTrafficSequence = foundTraffic ? maxTrafficSeq + 1u : 0;
+    gLastIsMarker = found && (lastEntryFlags & RXTX_LOG_FLAG_SESSION) != 0;
 
-    // Skip the marker if the log already ends with one (e.g. repeated
-    // reboots with no RX/TX in between) to avoid stacking empty separators.
-    if (RXTX_LOG_IsEnabled() &&
-        (!found || (lastEntryFlags & RXTX_LOG_FLAG_SESSION) == 0))
+    if (gEnabled)
         RXTX_LOG_WriteSessionMarker();
+}
+
+// Switching off logs the session in progress first; switching on starts a
+// new session (a marker).
+static void RXTX_LOG_Switch(bool on)
+{
+    if (!on)
+        RXTX_LOG_EndActive();
+
+    gEnabled = on;
+
+    if (on)
+        RXTX_LOG_WriteSessionMarker();
+}
+
+// RfLog menu.
+void RXTX_LOG_SetEnabled(bool on)
+{
+    if (on == gEnabled)
+        return;
+
+    SETTINGS_SaveRfLog(on);
+    RXTX_LOG_Switch(on);
+}
+
+// RfLog belongs to the config bank: SetCfg reloads it with the new bank.
+void RXTX_LOG_ReloadSetting(void)
+{
+    const bool on = SETTINGS_FetchRfLog();
+
+    if (on != gEnabled)
+        RXTX_LOG_Switch(on);
 }
 
 void RXTX_LOG_BeginRx(const VFO_Info_t *vfo, FUNCTION_Type_t function)
@@ -1075,7 +661,7 @@ void RXTX_LOG_EndActive(void)
     if (!gSessionActive)
         return;
 
-    if (!RXTX_LOG_IsEnabled() || gClearActive) {
+    if (!gEnabled) {
         RXTX_LOG_ResetActiveSession();
         return;
     }
@@ -1101,7 +687,6 @@ void RXTX_LOG_EndActive(void)
 
     RXTX_LOG_WriteEntry(&entry);
     gLogHasTraffic = true;
-    RXTX_LOG_InvalidateViewCache();
 
     RXTX_LOG_ResetActiveSession();
 }
@@ -1126,308 +711,102 @@ void RXTX_LOG_Tick500ms(void)
     }
 }
 
-void RXTX_LOG_Task10ms(void)
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+/* Erase the whole log. Called by the RF Log app, which runs from the sector
+ * cache: the physical erase never touches it (the log lies above the config
+ * banks, see the static_assert). No session marker is written back, since no
+ * flash may be programmed under a running app; the next RX or TX starts the
+ * log again. */
+static void RXTX_LOG_Clear(void)
 {
-    if (gSessionActive && !RXTX_LOG_IsEnabled())
-        RXTX_LOG_ResetActiveSession();
+    for (uint8_t i = 0; i < RXTX_LOG_FLASH_SECTOR_COUNT; i++)
+        PY25Q16_SectorErasePhysical(RXTX_LOG_FLASH_BASE + (uint32_t)i * RXTX_LOG_FLASH_SECTOR_SIZE);
 
-    if (gClearActive) {
-        RXTX_LOG_StepClear();
-    } else if (gViewScanActive) {
-        RXTX_LOG_StepViewCacheScan();
-    } else {
-        return;
-    }
-
-    if (gScreenToDisplay == DISPLAY_RXTX_LOG)
-        gUpdateDisplay = true;
+    RXTX_LOG_ResetActiveSession();
+    RXTX_LOG_ResetLogCounters();
 }
 
-void ACTION_RxTxLog(void)
+static void RXTX_LOG_FillAppEntry(app_rflog_entry_t *out, const RXTX_LogFlashEntry_t *entry)
 {
-    gLogCursor = 0;
-    gLogDetailMode = RXTX_LOG_DETAIL_DURATION;
-    gClearConfirmActive = false;
-    gMenuClearHandled = false;
-    RXTX_LOG_InvalidateViewCache();
-    gUpdateStatus = true;
-    GUI_SelectNextDisplay(DISPLAY_RXTX_LOG);
-}
-
-void RXTX_LOG_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
-{
-    if (Key == KEY_PTT) {
-        RXTX_LOG_CancelClearConfirm();
-        GENERIC_Key_PTT(bKeyPressed);
-        return;
-    }
-
-    if (!bKeyPressed && !bKeyHeld && Key != KEY_MENU)
-        return;
-
-    if (gClearActive) {
-        if (Key == KEY_MENU && !bKeyPressed)
-            gMenuClearHandled = false;
-        gUpdateDisplay = true;
-        return;
-    }
-
-    switch (Key) {
-    case KEY_F:
-        // GENERIC_Key_F only toggles the flag on the MAIN screen, so
-        // handle it here: F arms a go-to-first/last modifier for UP/DOWN.
-        if (bKeyPressed && bKeyHeld) {
-            RXTX_LOG_CancelClearConfirm();
-            HideFKeyIcon();
-            COMMON_KeypadLockToggle();
-            gUpdateStatus = true;
-        } else if (bKeyPressed) {
-            RXTX_LOG_CancelClearConfirm();
-            gWasFKeyPressed = !gWasFKeyPressed;
-            if (gWasFKeyPressed)
-                gKeyInputCountdown = key_input_timeout_500ms;
-            gUpdateStatus = true;
-        }
-        break;
-
-    case KEY_UP:
-        RXTX_LOG_CancelClearConfirm();
-        if (gWasFKeyPressed) {
-            HideFKeyIcon();
-            RXTX_LOG_StartCursorView(0);
-        } else if (gLogCursor > 0) {
-            RXTX_LOG_StartCursorView(gLogCursor - 1u);
-        }
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        else {
-            RXTX_LOG_GoToLastRow();
-        }
-#endif
-        gUpdateDisplay = true;
-        break;
-
-    case KEY_DOWN:
-        RXTX_LOG_CancelClearConfirm();
-        if (gWasFKeyPressed) {
-            HideFKeyIcon();
-            RXTX_LOG_GoToLastRow();
-            gUpdateDisplay = true;
-            break;
-        }
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        gViewWrapPending = false;
-#endif
-        RXTX_LOG_EnsureViewCache();
-        if (gViewCacheCount > 0) {
-            if (gViewScanActive)
-                break;
-
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-            if (gViewTotalKnown && gViewTotalRows > 1u) {
-                uint16_t next = gLogCursor + 1u;
-                if (next >= gViewTotalRows)
-                    next = 0;
-                RXTX_LOG_StartCursorView(next);
-                gUpdateDisplay = true;
-                break;
-            }
-#endif
-
-            if (gViewCacheComplete && !gViewCacheHasOlder)
-                break;
-
-            const uint16_t next = gLogCursor + 1u;
-            if (next < (uint16_t)(gViewCacheStart + gViewCacheCount)) {
-                gLogCursor = next;
-            } else if (gViewCacheHasOlder) {
-                gLogCursor = gViewCacheStart + gViewCacheCount;
-                RXTX_LOG_StartCursorView(gLogCursor);
-            }
-        }
-        gUpdateDisplay = true;
-        break;
-
-    case KEY_MENU:
-        if (!bKeyPressed) {
-            if (!bKeyHeld && !gMenuClearHandled) {
-                RXTX_LOG_CancelClearConfirm();
-                RXTX_LOG_NextFilter();
-            }
-            gMenuClearHandled = false;
-        } else if (bKeyHeld && !gMenuClearHandled) {
-            gMenuClearHandled = true;
-            if (gClearConfirmActive) {
-                RXTX_LOG_StartClear();
-            } else {
-                gClearConfirmActive = true;
-            }
-            gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
-            gUpdateStatus = true;
-            gUpdateDisplay = true;
-        }
-        break;
-
-    case KEY_STAR:
-        if (bKeyPressed && !bKeyHeld) {
-            RXTX_LOG_CancelClearConfirm();
-            gLogDetailMode = gLogDetailMode >= RXTX_LOG_DETAIL_BATT
-                ? RXTX_LOG_DETAIL_DURATION
-                : (uint8_t)(gLogDetailMode + 1u);
-            gUpdateDisplay = true;
-        }
-        break;
-
-    case KEY_EXIT:
-        if (gClearConfirmActive) {
-            RXTX_LOG_CancelClearConfirm();
-            break;
-        }
-        RXTX_LOG_CancelClearConfirm();
-        gRequestDisplayScreen = DISPLAY_MAIN;
-        gUpdateStatus = true;
-        break;
-
-    default:
-        if (!bKeyHeld)
-            gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
-        break;
-    }
-}
-
-static void RXTX_LOG_FormatFrequency(uint32_t frequency, char *buffer)
-{
-    sprintf(buffer, "%u.%05u", frequency / 100000u, frequency % 100000u);
-}
-
-static void RXTX_LOG_FormatTitle(const RXTX_LogEntry_t *entry, char *buffer)
-{
-    buffer[0] = 0;
-
+    memset(out, 0, sizeof(*out));
+    out->frequency  = entry->frequency;
+    out->duration_s = entry->durationSeconds;
+    out->channel    = entry->channel;
+    out->flags      = entry->flags & (RXTX_LOG_FLAG_TX | RXTX_LOG_FLAG_MONITOR | RXTX_LOG_FLAG_SESSION);
+    out->meter      = entry->sMeter;
+    out->batt       = entry->battVolt;
+    out->number     = RXTX_LOG_IsTrafficFlags(entry->flags)
+                        ? (uint16_t)(gNextTrafficSequence - 1u - entry->trafficSeq)
+                        : APP_RFLOG_NO_NUMBER;
     if (entry->channel != RXTX_LOG_CHANNEL_NONE)
-        RXTX_LOG_FetchChannelName(buffer, entry->channel, entry->flags);
-
-    if (buffer[0] == 0)
-        RXTX_LOG_FormatFrequency(entry->frequency, buffer);
+        RXTX_LOG_FetchChannelName(out->name, entry->channel, entry->flags);
 }
 
-static void RXTX_LOG_FormatSMeter(uint8_t sMeter, char *buffer)
+/* The next valid entry older (or newer) than slot `from`, or than the write
+ * head for OLDER from APP_RFLOG_HEAD. The ring is walked at most once: OLDER
+ * down to the head slot (the oldest entry once the ring is full), NEWER up to
+ * the slot before it. OLDER stops at an erased slot and at the first RX/TX
+ * row past the RXTX_LOG_VISIBLE_COUNT newest, like the K5Viewer export. */
+static int32_t RXTX_LOG_AppWalk(uint32_t from, bool older, app_rflog_entry_t *out)
 {
-    if (sMeter > 9)
-        sprintf(buffer, "S9+%02u", sMeter - 9u);
-    else
-        sprintf(buffer, "S%u", sMeter);
-}
+    const uint16_t head = RXTX_LOG_AddressToSlot(gNextFlashAddress);
+    uint16_t slot = (uint16_t)from;
+    uint16_t count;
 
-static void RXTX_LOG_DrawIndexBadge(uint16_t indexFromNewest, uint8_t line)
-{
-    char label[4];
+    if (out == NULL || gNextSequence == 0)
+        return APP_RFLOG_END;
 
-    sprintf(label, "%03u", indexFromNewest + 1u);
-    GUI_DisplaySmallestInverse(label, 2, line, false, true, 14);
-}
-
-static void RXTX_LOG_DrawSessionMarker(uint8_t line)
-{
-    const int16_t y = (int16_t)(line * 8u) + 3;
-
-    UI_DrawLineBuffer(gFrameBuffer, 4, y, 123, y, true);
-}
-
-static void RXTX_LOG_ShowEmpty(bool showMessage)
-{
-    if (showMessage)
-        UI_PrintString("NO LOG", 0, 127, 1, 8);
-    ST7565_BlitFullScreen();
-}
-
-static void RXTX_LOG_ShowClearConfirm(void)
-{
-    UI_PrintString("CLEAR LOG", 0, 127, 1, 8);
-    UI_PrintString("SURE?", 0, 127, 3, 8);
-    ST7565_BlitFullScreen();
-}
-
-void UI_DisplayRxTxLog(void)
-{
-    char detail[8];
-    char title[16];
-    RXTX_LogEntry_t entry;
-
-    UI_DisplayClear();
-
-    if (gClearActive) {
-        RXTX_LOG_ShowEmpty(true);
-        return;
+    if (older && from == APP_RFLOG_HEAD) {
+        slot  = head;
+        count = RXTX_LOG_SLOT_COUNT;
+    } else if (from >= RXTX_LOG_SLOT_COUNT) {
+        return APP_RFLOG_END;
+    } else if (older) {
+        count = (uint16_t)((slot - head) & (RXTX_LOG_SLOT_COUNT - 1u));
+    } else {
+        count = (uint16_t)((head - slot - 1u) & (RXTX_LOG_SLOT_COUNT - 1u));
     }
 
-    if (gClearConfirmActive) {
-        RXTX_LOG_ShowClearConfirm();
-        return;
-    }
+    while (count-- > 0) {
+        RXTX_LogFlashEntry_t entry;
 
-    RXTX_LOG_EnsureViewCache();
+        slot = older ? RXTX_LOG_PreviousSlot(slot) : RXTX_LOG_NextSlot(slot);
+        PY25Q16_ReadBuffer(RXTX_LOG_SlotToAddress(slot), &entry, sizeof(entry));
 
-    if (gLogFilter == RXTX_LOG_FILTER_ALL && !gLogHasTraffic) {
-        RXTX_LOG_ShowEmpty(true);
-        return;
-    }
-
-    if (gViewCacheCount == 0) {
-        RXTX_LOG_ShowEmpty(!gViewScanActive);
-        return;
-    }
-
-    for (uint8_t row = 0; row < RXTX_LOG_VIEW_CACHE_COUNT; row++) {
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP
-        if (gViewCacheCircular) {
-            if (row >= gViewCacheCount)
+        if (RXTX_LOG_IsBlankFlashEntry(&entry)) {
+            if (older)
                 break;
-            entry = gViewCache[row];
-        } else
-#endif
-        {
-            const uint16_t index = gLogCursor + row;
-            if (!RXTX_LOG_GetFilteredEntry(index, &entry))
-                break;
-        }
-
-        if (RXTX_LOG_IsSessionMarker(&entry)) {
-            RXTX_LOG_DrawSessionMarker(row);
             continue;
         }
+        if (!RXTX_LOG_IsValidFlashEntry(&entry))
+            continue;
+        if (older && RXTX_LOG_IsPastVisible(&entry))
+            break;
 
-        const bool isTx = RXTX_LOG_IsTx(&entry);
-
-        RXTX_LOG_FormatTitle(&entry, title);
-        RXTX_LOG_DrawIndexBadge((uint16_t)(gNextTrafficSequence - 1u - entry.trafficSeq), row);
-
-        if (isTx)
-            UI_PrintStringSmallBold(title, 17, 0, row);
-        else
-            UI_PrintStringSmallNormal(title, 17, 0, row);
-
-        GUI_DisplaySmallest(isTx ? "TX" : "RX", 95, (uint8_t)((row * 8u) + 1u), false, true);
-
-        if (gLogDetailMode == RXTX_LOG_DETAIL_SMETER) {
-            if (isTx)
-                FW_ASSETS_STRCPY(detail, gSubMenu_TXP, MIN(entry.sMeter, ARRAY_SIZE(gSubMenu_TXP) - 1u));
-            else
-                RXTX_LOG_FormatSMeter(entry.sMeter, detail);
-        } else if (gLogDetailMode == RXTX_LOG_DETAIL_BATT) {
-            const uint16_t volt = RXTX_LOG_BATT_OFFSET + entry.battVolt;
-            sprintf(detail, "%u.%02u", volt / 100u, volt % 100u);
-        } else {
-            sprintf(detail, "%02u:%02u", entry.durationSeconds / 60u, entry.durationSeconds % 60u);
-        }
-        // Draw the fixed-width badge first, then punch the text out of it
-        // centered: text length varies (Sn vs S9+XX vs MM:SS), the badge
-        // must not. Each glyph cell is 4 px wide, 5 cells fill the badge.
-        GUI_DisplaySmallestInverse("", 107, row, false, true, 127);
-        GUI_DisplaySmallest(detail, (uint8_t)(107u + (5u - strlen(detail)) * 2u),
-                            (uint8_t)((row * 8u) + 1u), false, false);
+        RXTX_LOG_FillAppEntry(out, &entry);
+        return slot;
     }
 
-    ST7565_BlitFullScreen();
+    return APP_RFLOG_END;
 }
+
+/* The rflog_ctl service (API level 7, APP_RFLOG_* in app_api.h). */
+int32_t RXTX_LOG_AppCtl(uint8_t op, uint32_t arg, void *out)
+{
+    switch (op) {
+    case APP_RFLOG_STATE:
+        return (gEnabled ? APP_RFLOG_STATE_ON : 0) |
+               (gLogHasTraffic ? APP_RFLOG_STATE_TRAFFIC : 0);
+    case APP_RFLOG_OLDER:
+    case APP_RFLOG_NEWER:
+        return RXTX_LOG_AppWalk(arg, op == APP_RFLOG_OLDER, out);
+    case APP_RFLOG_CLEAR:
+        RXTX_LOG_Clear();
+        return 0;
+    default:
+        return APP_RFLOG_END;
+    }
+}
+#endif
 
 #endif

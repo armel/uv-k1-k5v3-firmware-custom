@@ -392,4 +392,16 @@ void SETTINGS_SaveMyCall(const char *call); // SETTINGS_MY_CALL_LEN characters
 // then NUL-pads call[] through call[LEN]: call[SETTINGS_MY_CALL_LEN + 1].
 void SETTINGS_CleanMyCall(char *call);
 
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+// RF Log (RfLog menu): RX/TX logging on or off, and a format marker, at
+// 0xA19A..0xA19B, right after MyCall. Off when the marker is missing (a new
+// radio, "Reset All"). The EEPROM view maps it with MyCall, so CHIRP and
+// AirCopy carry it. The RF LOG action opens the RF Log app, which shows the
+// log whatever this setting.
+#define SETTINGS_RF_LOG_ADDR  0x00A19Au
+#define SETTINGS_RF_LOG_MAGIC 0xC1u
+bool SETTINGS_FetchRfLog(void);
+void SETTINGS_SaveRfLog(bool on);
+#endif
+
 #endif

@@ -128,9 +128,6 @@ void (*const ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKey
     [DISPLAY_AIRCOPY] = &AIRCOPY_ProcessKeys,
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    [DISPLAY_RXTX_LOG] = &RXTX_LOG_ProcessKeys,
-#endif
 };
 
 static_assert(ARRAY_SIZE(ProcessKeysFunctions) == DISPLAY_N_ELEM);
@@ -1873,9 +1870,6 @@ void APP_TimeSlice10ms(void)
 
     SETTINGS_SaveVfoIndicesFlush();
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    RXTX_LOG_Task10ms();
-#endif
 
     BACKLIGHT_Update();
 

@@ -160,7 +160,7 @@ main screen instead, hold `EXIT` while switching the radio on. A newly flashed
 firmware always starts on the main screen, so that UV Studio can write its
 assets.
 
-Fusion stores applications from the current collection of 51 in a 768 KiB pool
+Fusion stores applications from the current collection of 52 in a 768 KiB pool
 of external Flash, in pages of 4 KiB: each app takes a header page (with its
 first assets) and as many pages as its code, its further assets and its record
 log need, up to 96 apps, with no fixed slot size and nothing to defragment.
@@ -179,7 +179,7 @@ The current app collection includes:
   POCSAG RX, Sonde (M10, M20, MRZ and RS41 in one paged app), Sonde M10,
   Sonde M20, Sonde MRZ, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
 - tools and diagnostics: ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
-  System Info and Flash Map,
+  RF Log (the RX/TX log, below), System Info and Flash Map,
 - games and demos: Breakout, Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll,
   Snake, Sokoban, Space Impact and Tetris.
 
@@ -214,7 +214,9 @@ another overlay app runs.
 The Service edition has neither the APRS decoder, the overlay apps nor
 RescueOps, but the same menus as Fusion: `AprsRx`, `AprsAk`, `AprsBn` and
 `SetKey` show `N/A` there, with the value kept for Fusion, and cannot be edited
-(double beep). The actions that need what Service lacks show `N/A`.
+(double beep). The actions that need what Service lacks show `N/A`, `RF LOG`
+included: Service logs RX and TX like Fusion (`RfLog`), but shows the log only
+in UV Studio.
 
 ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
 channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus
@@ -375,17 +377,29 @@ To write your own app and share it through UV Studio's Community tab, see
 
 ### RF Log
 
-- Automatic logging of RX and TX activity when RF Log is enabled.
-- Logs stored in the radio's external Flash memory.
+- Automatic logging of RX and TX activity while `RfLog` (Radio menu) is `ON`;
+  it is `OFF` by default.
+- Logs stored in the radio's external Flash memory (1024 entries, the oldest
+  overwritten first; the 512 newest RX/TX rows are shown).
 - Recorded information includes:
   - RX or TX direction,
   - frequency and channel,
   - channel name,
   - activity duration,
-  - S-meter level,
-  - battery voltage.
-- On-radio history with RX/TX filtering and detailed views.
-- Live RF Log dashboard and history access through UV Studio.
+  - S-meter level (RX) or power level (TX),
+  - lowest battery voltage.
+- On-radio history in the RF Log overlay app, which the `RF LOG` action opens
+  (`N/A` while the app is not installed, and in the Service edition): `UP` /
+  `DOWN` scroll, `F` then `UP` / `DOWN` jump to the first / last row, `*`
+  switches the detail (duration, S-meter or power, battery voltage), `MENU`
+  filters ALL / RX / TX, and two long `MENU` presses clear the log. The app
+  shows the log and can clear it with `RfLog` on or off; `OFF` in its status
+  bar says nothing new is logged.
+- Live RF Log dashboard and history access through UV Studio, which also needs
+  `RfLog` on.
+- Since this version, assigning `RF LOG` to a key no longer turns logging on:
+  turn `RfLog` on instead. The firmware has no RF Log screen of its own any
+  more.
 
 ### Connectivity and data transfer
 
@@ -474,7 +488,7 @@ the receiving radio must be restarted after a successful Flash clone.
   - maximum power,
   - offset removal,
   - BEAM,
-  - RF Log,
+  - RF Log (launches the RF Log overlay app),
   - Fox Hunt,
   - Beacon,
   - ToneCall (launches the ToneCall overlay app),

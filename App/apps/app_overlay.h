@@ -204,6 +204,8 @@ typedef struct {
 #define APP_SHORTCUT_TONECALL 0x03u
 #define APP_SHORTCUT_SPECTRUM 0x05u
 #define APP_SHORTCUT_APRS     0x06u
+/* 0x07 is GPS Info on the UV-K10 Pro. */
+#define APP_SHORTCUT_RFLOG    0x09u
 
 /* Optional resident facilities an app may require.  Requirements live in the
  * previously reserved header bytes, so app_header_t remains 64 bytes. */

@@ -73,9 +73,10 @@
  *      APRS service also offers one-shot beacon/ACK jobs to a silent provider.
  *   6  aprs_ctl reports the identifier of an ACK addressed to this station
  *      when it is the newest received frame; my_call_set stages the MyCall
- *      station callsign that my_call (the former boot_callsign) reads. */
+ *      station callsign that my_call (the former boot_callsign) reads.
+ *   7  rflog_ctl: the resident RX/TX log (RF Log), walked and cleared. */
 #define APP_ABI_MAJOR  1u
-#define APP_API_LEVEL  6u
+#define APP_API_LEVEL  7u
 
 /* App name length in app_header_t, the name handoff() takes (API level 3). */
 #define APP_NAME_LEN    16
@@ -105,6 +106,8 @@
 #define APP_API_APRS   5u
 /* API level of APP_APRS_ACK_ID. */
 #define APP_API_APRS_ACK 6u
+/* API level of the resident RX/TX log (rflog_ctl). */
+#define APP_API_RFLOG  7u
 
 /* KEY codes mirrored from driver/keyboard.h (enum KEY_Code_e). Kept in sync by
  * value so the app stays independent of the firmware headers. */
@@ -354,6 +357,55 @@ typedef struct {
 } app_aprs_tx_job_t;
 _Static_assert(sizeof(app_aprs_tx_job_t) == 14u,
                "silent APRS job layout changed");
+
+/* Resident RX/TX log operations (API level 7, rflog_ctl below).
+ *
+ * The log is a ring of entries, each at a slot (0..APP_RFLOG_SLOTS - 1). An
+ * app walks it slot by slot: OLDER from APP_RFLOG_HEAD gives the newest
+ * entry, OLDER from a slot the next older one, NEWER the next newer one, up
+ * to the newest. Both return the slot of the entry and fill out, or
+ * APP_RFLOG_END. OLDER stops past the 512 newest RX/TX rows, as K5Viewer
+ * does. Session markers (APP_RFLOG_SESSION) separate power-ons and RfLog
+ * switch-ons: they carry no traffic, and their number is APP_RFLOG_NO_NUMBER.
+ * Slots stay valid while the app runs (nothing is logged meanwhile), until
+ * CLEAR, which erases the whole log (eight sector erases, up to a second or
+ * two) and returns 0. STATE returns APP_RFLOG_STATE_* bits; arg and out are
+ * unused for STATE and CLEAR. */
+enum {
+    APP_RFLOG_STATE = 0,
+    APP_RFLOG_OLDER = 1,  /* arg: a slot or APP_RFLOG_HEAD; out: app_rflog_entry_t */
+    APP_RFLOG_NEWER = 2,  /* arg: a slot;                   out: app_rflog_entry_t */
+    APP_RFLOG_CLEAR = 3,
+};
+#define APP_RFLOG_HEAD          0xFFFFu
+#define APP_RFLOG_END           (-1)
+#define APP_RFLOG_SLOTS         1024u
+#define APP_RFLOG_STATE_ON      0x01u  /* RfLog on: RX and TX are logged     */
+#define APP_RFLOG_STATE_TRAFFIC 0x02u  /* at least one RX/TX row is held     */
+#define APP_RFLOG_TX            0x01u  /* entry flags                        */
+#define APP_RFLOG_MONITOR       0x04u  /* RX opened by MONITOR               */
+#define APP_RFLOG_SESSION       0x08u  /* session marker                     */
+#define APP_RFLOG_NO_CHANNEL    0xFFFFu
+#define APP_RFLOG_NO_NUMBER     0xFFFFu
+#define APP_RFLOG_BATT_UNKNOWN  0xFFu
+#define APP_RFLOG_NAME_LEN      10u
+
+/* One entry of the log. */
+typedef struct {
+    uint32_t frequency;   /* 10 Hz units (TX frequency for a TX row)          */
+    uint16_t duration_s;  /* 1.. seconds                                      */
+    uint16_t channel;     /* memory channel 0.., APP_RFLOG_NO_CHANNEL for VFO */
+    uint8_t  flags;       /* APP_RFLOG_TX, _MONITOR, _SESSION                 */
+    uint8_t  meter;       /* RX: S-meter peak, 0..9 then S9+(meter - 9) dB;
+                             TX: power 0 (USER) .. 7 (HIGH)                    */
+    uint8_t  batt;        /* lowest battery voltage, centivolts above 6.00 V,
+                             APP_RFLOG_BATT_UNKNOWN                            */
+    uint8_t  reserved;
+    uint16_t number;      /* 0 for the newest RX/TX row, 1 for the one before  */
+    char     name[APP_RFLOG_NAME_LEN + 1u]; /* channel name, "" when none      */
+} app_rflog_entry_t;
+_Static_assert(sizeof(app_rflog_entry_t) == 28u,
+               "app RF log entry layout must stay stable");
 
 /* RAM layout and stack probe (API level 5, sys_debug below).
  *
@@ -872,6 +924,12 @@ typedef struct app_api {
      * the radio is switched off inside the app. */
     void (*my_call_set)(const char *call, uint8_t len);
 
+    /* ---- API level 7: the resident RX/TX log (APP_RFLOG_* above) ----
+     * Reads the log through the sector-cache bypass and erases it without
+     * touching the cache, so the app may call it at any time. A build without
+     * the RX/TX log leaves the slot NULL. */
+    int32_t (*rflog_ctl)(uint8_t op, uint32_t arg, void *out);
+
 } app_api_t;
 
 /* Longest MyCall callsign (my_call needs a buffer one byte longer). */
@@ -904,7 +962,8 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, aprs_ctl) == 420u &&
                offsetof(app_api_t, sys_debug) == 424u &&
                offsetof(app_api_t, my_call_set) == 428u &&
-               sizeof(app_api_t) == 432u,
+               offsetof(app_api_t, rflog_ctl) == 432u &&
+               sizeof(app_api_t) == 436u,
                "app_api_t is append-only: every edition shares this layout");
 
 /* Wrap-safe modular ordering for deadlines less than half a cycle-counter

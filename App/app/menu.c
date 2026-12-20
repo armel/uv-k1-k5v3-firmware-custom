@@ -31,6 +31,9 @@
     #include "app/action.h"
 #endif
 #include "app/menu.h"
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    #include "app/rxtx_log.h"
+#endif
 #include "app/scanner.h"
 #include "audio.h"
 #include "board.h"
@@ -99,6 +102,9 @@ static void MENU_ApplyConfigBank(uint8_t bank)
     SETTINGS_InitEEPROM(true);
 #ifdef ENABLE_FEAT_F4HWN_APRS
     APRS_LoadSetting();   /* the APRS options are per bank, as the other settings */
+#endif
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    RXTX_LOG_ReloadSetting();   /* RfLog too */
 #endif
 
     /* These shadows preserve the configured RX mode while scan and Full Watch
@@ -336,6 +342,9 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_APRS:
         case MENU_APRS_ACK:
         case MENU_APRS_BCN:
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+#endif
             //*pMin = 0;
             *pMax = 1;
             break;
@@ -926,6 +935,12 @@ void MENU_AcceptSetting(void)
             break;
 #endif
 
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+            RXTX_LOG_SetEnabled(gSubMenuSelection != 0);
+            break;
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_APRS
         case MENU_APRS:
             // Saved in its own record and applied now, not through gEeprom.
@@ -1350,6 +1365,12 @@ void MENU_ShowCurrentSetting(void)
         case MENU_F_LOCK:
             gSubMenuSelection = gSetting_F_LOCK;
             break;
+
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+            gSubMenuSelection = RXTX_LOG_IsEnabled();
+            break;
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_APRS
         case MENU_APRS:

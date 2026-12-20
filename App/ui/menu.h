@@ -176,6 +176,10 @@ enum
     // Resident APRS ACK and beacon services. Appended to keep existing ids stable.
     MENU_APRS_ACK,
     MENU_APRS_BCN,
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    // RX/TX logging on/off. Appended to keep existing ids stable.
+    MENU_RF_LOG,
+#endif
 };
 
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
