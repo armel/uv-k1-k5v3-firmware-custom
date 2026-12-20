@@ -72,9 +72,11 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
                                                 // Settings Version * 16 Bytes              0x00A160 -> 0x00A170
                                                 // Settings Mixed Scan Lists * 8 Bytes      0x00A170 -> 0x00A178
 
-    _MK_MAPPING(0x00A18E, 0x00A18E, 0x00A190),  // APRS RX at power-on + format marker
-                                                // (APRS_SETTING_ADDR, app/aprs.c), so CHIRP
-                                                // and AirCopy carry it with the settings
+    _MK_MAPPING(0x00A18E, 0x00A18E, 0x00A19A),  // APRS RX at power-on + format marker
+                                                // (APRS_SETTING_ADDR, app/aprs.c), then
+                                                // MyCall (SETTINGS_MY_CALL_ADDR) 0xA190 ->
+                                                // 0xA19A, so CHIRP and AirCopy (its settings
+                                                // block at 0xA180) carry them
 
     _MK_MAPPING(0x010000, 0x00B000, 0x00B200),  // Calibration 512 Bytes!!!
 
@@ -178,6 +180,11 @@ HIT:
 
     if (End_out && HOLE_ADDR != p->PY25Q16_Addr)
     {
-        *End_out = (Size == Rem);
+        // A write that ends a mapping may erase the rest of its sector only
+        // when the mapping ends with that sector. The settings mapping ends
+        // at 0x00A178, and the APRS option and MyCall follow it in the same
+        // sector: a CHIRP block ending there must keep them.
+        *End_out = (Size == Rem) &&
+                   ((p->PY25Q16_Addr + p->Size) & 0xFFFu) == 0u;
     }
 }

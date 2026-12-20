@@ -72,7 +72,8 @@
  *      layout, and the stack depth of the last apps in a debug build. The
  *      APRS service also offers one-shot beacon/ACK jobs to a silent provider.
  *   6  aprs_ctl reports the identifier of an ACK addressed to this station
- *      when it is the newest received frame. */
+ *      when it is the newest received frame; my_call_set stages the MyCall
+ *      station callsign that my_call (the former boot_callsign) reads. */
 #define APP_ABI_MAJOR  1u
 #define APP_API_LEVEL  6u
 
@@ -516,7 +517,7 @@ typedef struct app_api {
     void     (*tx_end)(void);        /* PA off + RADIO_SetupRegisters (back to RX) */
     void     (*tx_carrier)(bool on); /* gate the PA on/off (beacon A1A carrier keying)  */
     uint32_t (*tx_freq)(void);       /* current TX VFO frequency (x10 Hz)          */
-    void     (*boot_callsign)(char *buf, uint8_t len); /* sanitised callsign from the boot message */
+    void     (*my_call)(char *buf, uint8_t len);  /* MyCall callsign, NUL-padded to len, "" when unset */
     void     (*print_string)(const char *s, uint8_t start, uint8_t end,
                              uint8_t line, uint8_t width);   /* UI_PrintString (big font) */
 
@@ -862,7 +863,19 @@ typedef struct app_api {
      * The layout is in every build; probe is NULL without ENABLE_STACK_PROBE. */
     const app_debug_t *sys_debug;
 
+    /* ---- API level 6: the MyCall station callsign ----
+     * Stores up to APP_MY_CALL_MAX characters of call[0..len) as the radio's
+     * callsign, the one my_call reads: A-Z, 0-9 and '/', upper-cased, others
+     * dropped; len 0 clears it. Staged in RAM like cfg_save, and my_call
+     * returns it at once; the loader writes the flash after app_main returns
+     * (the app runs from the sector cache a write would reuse). Not kept if
+     * the radio is switched off inside the app. */
+    void (*my_call_set)(const char *call, uint8_t len);
+
 } app_api_t;
+
+/* Longest MyCall callsign (my_call needs a buffer one byte longer). */
+#define APP_MY_CALL_MAX 10u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -890,7 +903,8 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, rec_log) == 416u &&
                offsetof(app_api_t, aprs_ctl) == 420u &&
                offsetof(app_api_t, sys_debug) == 424u &&
-               sizeof(app_api_t) == 428u,
+               offsetof(app_api_t, my_call_set) == 428u &&
+               sizeof(app_api_t) == 432u,
                "app_api_t is append-only: every edition shares this layout");
 
 /* Wrap-safe modular ordering for deadlines less than half a cycle-counter

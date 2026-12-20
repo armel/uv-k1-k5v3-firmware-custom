@@ -1342,6 +1342,36 @@ void SETTINGS_SaveBatteryCalibration(const uint16_t * batteryCalibration)
     PY25Q16_WriteBuffer(0x010000 + 0x140, batteryCalibration, 12, false);
 }
 
+/* Keep the callsign characters of s[0..SETTINGS_MY_CALL_LEN), upper-cased, in
+ * place; NUL-pad up to s[SETTINGS_MY_CALL_LEN]. Erased bytes, spaces and
+ * padding drop out. */
+void SETTINGS_CleanMyCall(char *s)
+{
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < SETTINGS_MY_CALL_LEN; i++) {
+        char c = s[i];
+        if (c >= 'a' && c <= 'z')
+            c -= 32;
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/')
+            s[n++] = c;
+    }
+    memset(s + n, 0, SETTINGS_MY_CALL_LEN + 1u - n);
+}
+
+void SETTINGS_FetchMyCall(char *call)
+{
+    PY25Q16_ReadBuffer(SETTINGS_MY_CALL_ADDR, call, SETTINGS_MY_CALL_LEN);
+    SETTINGS_CleanMyCall(call);
+}
+
+void SETTINGS_SaveMyCall(const char *call)
+{
+    char buf[SETTINGS_MY_CALL_LEN + 1];
+    memcpy(buf, call, SETTINGS_MY_CALL_LEN);
+    SETTINGS_CleanMyCall(buf);
+    PY25Q16_WriteBuffer(SETTINGS_MY_CALL_ADDR, buf, SETTINGS_MY_CALL_LEN, false);
+}
+
 void SETTINGS_SaveChannelName(uint16_t channel, const char * name)
 {
     uint16_t offset = channel * 16;

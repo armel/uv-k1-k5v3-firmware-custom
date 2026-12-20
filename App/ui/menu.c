@@ -529,6 +529,7 @@ static const uint8_t CatAudio[]   = {
 };
 static const uint8_t CatRadio[]   = {
     MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR,
+    MENU_MY_CALL,
 #ifdef ENABLE_FEAT_F4HWN_APRS
     MENU_APRS,
 #endif
@@ -853,6 +854,33 @@ static bool UI_MENU_FormatPageIndicator(char *buffer, int menu)
             (unsigned)(gSubMenuSelection - minimum + 1),
             (unsigned)(maximum - minimum + 1));
     return true;
+}
+
+/* The 10-character edit box shared by ChName and MyCall: the text on line 2,
+ * a dash under each cell with a caret at the cursor, and the letter case. */
+static void UI_MENU_DrawEditBox(uint8_t x1, uint8_t x2)
+{
+    UI_PrintString(edit, x1, x2, 2, 8);
+    if (edit_index >= 10)
+        return;
+
+    uint8_t x = x1 - 1;
+    for (uint8_t i = 0; i < 10; i++)
+    {
+        if (i != edit_index)
+        {
+            if (edit[i] != 'g' && edit[i] != 'j')
+                UI_DrawLineBuffer(gFrameBuffer, x, 29, x + 6, 29, 1);
+        }
+        else
+        {
+            UI_DrawLineBuffer(gFrameBuffer, x + 2, 30, x + 4, 30, 1);
+            UI_DrawPixelBuffer(gFrameBuffer, x + 3, 29, 1);
+        }
+        x += 8;
+    }
+
+    UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
 }
 
 void UI_DisplayMenu(void)
@@ -1274,32 +1302,7 @@ void UI_DisplayMenu(void)
                     UI_PrintString(pPrintStr, menu_item_x1, menu_item_x2, 2, 8);
                 }
                 else
-                {   // show the channel name being edited
-                    //UI_PrintString(edit, menu_item_x1, 0, 2, 8);
-                    UI_PrintString(edit, menu_item_x1, menu_item_x2, 2, 8);
-                    if (edit_index < 10) {
-                        // UI_PrintString("^", menu_item_x1 - 1 + (8 * edit_index),0, 4, 8); // show the cursor
-                        uint8_t x = menu_item_x1 - 1;
-                        for (uint8_t i = 0; i < 10; i++) 
-                        {
-                            if (i != edit_index) 
-                            {
-                                if (edit[i] != 'g' && edit[i] != 'j')
-                                {
-                                    UI_DrawLineBuffer(gFrameBuffer, x, 29, x + 6, 29, 1);
-                                }
-                            }
-                            else 
-                            {
-                                UI_DrawLineBuffer(gFrameBuffer, x + 2, 30, x + 4, 30, 1);
-                                UI_DrawPixelBuffer(gFrameBuffer, x + 3, 29, 1);
-                            }
-                            x += 8;
-                        }
-                        
-                        UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
-                    }
-                }
+                    UI_MENU_DrawEditBox(menu_item_x1, menu_item_x2);
 
                 if (!gAskForConfirmation)
                 {   // show the frequency so that the user knows the channels frequency
@@ -1311,6 +1314,19 @@ void UI_DisplayMenu(void)
             already_printed = true;
             break;
         }
+
+        case MENU_MY_CALL:
+            if (!gIsInSubMenu)
+                edit_index = -1;
+            if (edit_index < 0)
+            {   // show the stored callsign, or NONE as other empty menu values
+                SETTINGS_FetchMyCall(String);
+                UI_PrintString(String[0] ? String : "NONE", menu_item_x1, menu_item_x2, 2, 8);
+            }
+            else
+                UI_MENU_DrawEditBox(menu_item_x1, menu_item_x2);
+            already_printed = true;
+            break;
 
         case MENU_SAVE:
             if (gSubMenuSelection == 0)
@@ -1910,6 +1926,7 @@ void UI_DisplayMenu(void)
     if ((m == MENU_RESET    ||
          m == MENU_MEM_CH   ||
          m == MENU_MEM_NAME ||
+         m == MENU_MY_CALL  ||
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
          m == MENU_SET_CFG  ||
 #endif

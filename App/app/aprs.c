@@ -408,49 +408,30 @@ static uint8_t aprs_tx_slot(void)
 }
 
 /* The addressee of a message to this station, as a message field pads it to
- * 9 characters ("F4HWN-7  "): the callsign and SSID of the profile APRS TX
- * sends with (aprs_profile.h, at offset 0 of its assets), else the callsign
- * of the boot message with no SSID. The UV-K10 Pro looks it up the same way,
- * in its APRS app. */
+ * 9 characters ("F4HWN-7  "): the MyCall callsign (with a value an app
+ * staged) and the SSID of the profile APRS TX sends with (aprs_profile.h, at
+ * offset 0 of its assets). The UV-K10 Pro looks it up the same way. */
 static bool own_addressee(char out[9])
 {
     uint8_t n = 0, ssid = 0;
     const uint8_t slot = aprs_tx_slot();
     if (slot < APP_SLOT_COUNT) {
+        /* The SSID is the APRS profile's; the callsign is MyCall. */
         uint8_t prefix[APRS_PROFILE_ROUTE + 1u];
-        uint8_t raw[1u + APRS_CALL_MAX];
-        const uint32_t base = APP_SLOT_BASE(slot) + APP_ASSET_OFFSET;
         uint32_t magic;
-        PY25Q16_ReadBuffer(base, prefix, sizeof(prefix));
-        PY25Q16_ReadBuffer(base + APRS_PROFILE_CALL_LEN, raw, sizeof(raw));
+        PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET,
+                           prefix, sizeof(prefix));
         memcpy(&magic, prefix, sizeof(magic));
-        if (magic == APRS_PROFILE_MAGIC && raw[0] <= APRS_CALL_MAX) {
+        if (magic == APRS_PROFILE_MAGIC)
             ssid = prefix[APRS_PROFILE_ROUTE] & 15u;
-            for (; n < raw[0]; n++) {
-                const char c = (char)raw[n + 1u];
-                if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) {
-                    n = 0u;
-                    ssid = 0u;
-                    break;
-                }
-                out[n] = c;
-            }
-        }
     }
-    if (!n) {
-        char raw[12];
-        PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE1_ADDR, raw, sizeof(raw));
-        for (uint8_t i = 0; i < sizeof(raw) && n < APRS_CALL_MAX; i++) {
-            char c = raw[i];
-            if (c == '\0' || (uint8_t)c == 0xFFu)
-                break;
-            if (c >= 'a' && c <= 'z')
-                c -= 32;
-            if (c == '/')
-                return false;
-            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
-                out[n++] = c;
-        }
+    char call[SETTINGS_MY_CALL_LEN + 1u];
+    APP_MyCall(call, sizeof(call));
+    for (; call[n]; n++) {
+        /* An AX.25 source: six characters, no '/' (see APRS_CALL_MAX). */
+        if (n >= APRS_CALL_MAX || call[n] == '/')
+            return false;
+        out[n] = call[n];
     }
     if (!n)
         return false;

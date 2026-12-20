@@ -209,6 +209,11 @@ static struct {
     uint8_t  asset_sector;
     uint8_t  log_sectors;
     uint32_t leaf_code_size;
+    /* MyCall staged by my_call_set, already filtered, committed after the app
+     * returns like cfg_save: the app runs from the sector cache that a flash
+     * write would reuse. */
+    bool     my_call_pending;
+    char     my_call_buf[SETTINGS_MY_CALL_LEN + 1];
 } app_state;
 _Static_assert(offsetof(__typeof__(app_state), handoff_buf) ==
                offsetof(__typeof__(app_state), handoff_from) + 1u,
@@ -1412,17 +1417,48 @@ static bool app_gps_position(app_gps_position_t *out)
     return false;
 }
 
-static void app_boot_callsign(char *buf, uint8_t len)
+_Static_assert(SETTINGS_MY_CALL_LEN == APP_MY_CALL_MAX,
+              "apps size their MyCall buffers with APP_MY_CALL_MAX");
+
+/* The MyCall station callsign, cut to len - 1 characters and NUL-padded to
+ * len, so an editor can work in the buffer; empty when unset. A value that
+ * my_call_set staged is returned before the loader commits it. */
+void APP_MyCall(char *buf, uint8_t len)
 {
-    char raw[12]; uint8_t n = 0;
-    PY25Q16_ReadBuffer(SETTINGS_BOOT_MESSAGE_LINE1_ADDR, raw, sizeof(raw));
-    for (uint8_t i = 0; i < sizeof(raw) && (uint8_t)(n + 1) < len; i++) {
-        char c = raw[i];
-        if (c == '\0' || (uint8_t)c == 0xFFu) break;
-        if (c >= 'a' && c <= 'z') c -= 32;
-        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/') buf[n++] = c;
+    char call[SETTINGS_MY_CALL_LEN + 1];
+    uint8_t n = 0;
+    if (app_state.my_call_pending)
+        memcpy(call, app_state.my_call_buf, sizeof(call));
+    else
+        SETTINGS_FetchMyCall(call);
+    while (call[n] && (uint8_t)(n + 1u) < len) {
+        buf[n] = call[n];
+        n++;
     }
-    buf[n] = '\0';
+    while (n < len)
+        buf[n++] = '\0';
+}
+
+/* my_call_set: call[0..len) as MyCall, filtered and staged only. Writing the
+ * flash here would reload the sector cache, i.e. overwrite the running app:
+ * app_my_call_commit() writes it once the app has returned. */
+static void APP_SetMyCall(const char *call, uint8_t len)
+{
+    char *const buf = app_state.my_call_buf;
+    for (uint8_t i = 0; i < SETTINGS_MY_CALL_LEN; i++)
+        buf[i] = i < len ? call[i] : '\0';
+    SETTINGS_CleanMyCall(buf);
+    app_state.my_call_pending = true;
+}
+
+/* After the app: write the MyCall it staged, if any. */
+static void app_my_call_commit(void)
+{
+    if (!app_state.my_call_pending)
+        return;
+    app_state.my_call_pending = false;
+    SETTINGS_SaveMyCall(app_state.my_call_buf);
+    PY25Q16_InvalidateCache();
 }
 
 #ifdef ENABLE_FMRADIO
@@ -2164,7 +2200,7 @@ static const app_api_t app_api = {
     .tx_end           = app_tx_end,
     .tx_carrier       = app_tx_carrier,
     .tx_freq          = app_tx_freq,
-    .boot_callsign    = app_boot_callsign,
+    .my_call          = APP_MyCall,
     .print_string     = UI_PrintString,
 #ifdef ENABLE_FMRADIO
     .fm_enter         = app_fm_enter,
@@ -2241,6 +2277,7 @@ static const app_api_t app_api = {
     .aprs_ctl            = APRS_Ctl,
 #endif
     .sys_debug           = &app_debug,
+    .my_call_set         = APP_SetMyCall,
 };
 
 /* Hand-off guards: a chain of apps that hand off to each other for ever (a
@@ -2485,6 +2522,7 @@ static uint8_t app_launch(uint8_t slot)
     app_mr_commit();
 
     app_cfg_commit(slot, h.name);
+    app_my_call_commit();
 #ifdef ENABLE_FMRADIO
     /* Commit the FM config + 48 channels the app edited (shared with resident FM). */
     if (app_state.fm_dirty) {

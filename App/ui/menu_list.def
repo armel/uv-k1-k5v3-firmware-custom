@@ -149,6 +149,7 @@
     MENU_ITEM("SetFnt",      MENU_SET_FNT       )
 #endif
 #endif
+    MENU_ITEM("MyCall",      MENU_MY_CALL       ) // station callsign for the apps
 #ifdef ENABLE_FEAT_F4HWN_APRS
     MENU_ITEM("AprsRx",      MENU_APRS          ) // background APRS RX at power-on
 #endif

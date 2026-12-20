@@ -365,4 +365,19 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 #define APRS_SETTING_ADDR     0x00A18Eu
 #define APRS_SETTING_MAGIC    0xA7u
 
+// Station callsign (MyCall menu): up to 10 characters at 0xA190..0xA199,
+// A-Z, 0-9 and '/', NUL-padded, at the address the UV-K10 Pro uses. Erased
+// or empty means no callsign. Overlay apps read it through my_call, and
+// every editor (this menu, APRS Edit, CW Mem Edit through my_call_set) writes
+// it here. The EEPROM view maps it with the APRS record, so CHIRP and AirCopy
+// carry it. When it is empty the MyCall menu shows NONE, and the apps and the
+// Fox label "Set MyCall".
+#define SETTINGS_MY_CALL_ADDR 0x00A190u
+#define SETTINGS_MY_CALL_LEN  10u
+void SETTINGS_FetchMyCall(char *call);      // call[SETTINGS_MY_CALL_LEN + 1]
+void SETTINGS_SaveMyCall(const char *call); // SETTINGS_MY_CALL_LEN characters
+// Keeps A-Z (lowercase upper-cased), 0-9 and '/' of call[0..LEN), packed,
+// then NUL-pads call[] through call[LEN]: call[SETTINGS_MY_CALL_LEN + 1].
+void SETTINGS_CleanMyCall(char *call);
+
 #endif
