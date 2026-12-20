@@ -145,7 +145,7 @@ app at the next power-on, with the settings the app had saved, as if launched
 from the Apps menu: `EXIT` then comes back to the menu. A setting reaches the
 flash at most 2 seconds after its key, so one changed just before switching
 off can be lost. Each run of an app has room for at least 25 of these saves
-(4 in APRS Edit and CW Mem Edit, which write the large settings of another
+(4 in APRS EDIT and CW Mem Edit, which write the large settings of another
 app); past that, the run's later changes are kept only when
 leaving with `EXIT`, and switching off resumes on the last one saved. To start on the
 main screen instead, hold `EXIT` while switching the radio on. A newly flashed
@@ -158,33 +158,35 @@ first assets) and as many pages as its code, its further assets and its record
 log need, up to 96 apps, with no fixed slot size and nothing to defragment.
 Each app is loaded into a dedicated 4 KiB RAM overlay only while it is running,
 while larger read-only assets such as text, fonts, bitmaps and lookup tables
-remain in external Flash. A paged app (Spectrum, Sonde) keeps more code in its
-pages and loads it part by part.
+remain in external Flash. A paged app (Spectrum, Sonde, APRS) keeps more code
+in its pages and loads it part by part.
 
 The current app collection includes:
 
 - radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum,
   Spectrum3D and ToneCall,
-- digital and signal apps: ACARS RX, AIS RX, ATIS RX, DSC RX, APRS RX,
-  APRS TX, APRS Edit, APRS DIGI, KISS TNC, CW Decode, CW Keyer, CW Mem,
-  CW Mem Edit, CW QSO Auto, CW Trainer, CW USB, SSTV, POCSAG RX, Sonde (M10,
-  M20, MRZ and RS41 in one paged app), Sonde M10, Sonde M20, Sonde MRZ,
-  Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
+- digital and signal apps: ACARS RX, AIS RX, ATIS RX, DSC RX, APRS (RX, TX,
+  messages, station editor and DIGI in one paged app), KISS TNC, CW Decode,
+  CW Keyer, CW Mem, CW Mem Edit, CW QSO Auto, CW Trainer, CW USB, SSTV,
+  POCSAG RX, Sonde (M10, M20, MRZ and RS41 in one paged app), Sonde M10,
+  Sonde M20, Sonde MRZ, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
 - tools and diagnostics: ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
   System Info and Flash Map,
 - games and demos: Breakout, Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll,
   Snake, Sokoban, Space Impact and Tetris.
 
-APRS RX receives AX.25 UI frames using Bell 202 AFSK at 1200 baud, displays
-common position formats and Mic-E data, and browses the firmware's APRS log
-(below). APRS TX
-uses an editable callsign (with boot-message fallback) and transmits a position beacon; its companion
-APRS Edit app edits the callsign, SSID, digipeater path, position, symbol and
-89-character comment.
+The APRS app gathers the former APRS RX, APRS TX, APRS Edit and APRS DIGI apps
+in one paged app (`App/apps/aprs/README.md`). Its RX screen receives AX.25 UI
+frames using Bell 202 AFSK at 1200 baud, displays common position formats and
+Mic-E data, and browses the firmware's APRS log (below). TX transmits a
+position beacon with the `MyCall` callsign, MSG sends an APRS message and waits
+for its acknowledgement, and EDIT edits the callsign, SSID, digipeater path,
+position, symbol and 89-character comment.
 GeoNav reuses that APRS position as the home QTH and shows the bearing and
 distance to a position handed off by the RS41, M10 or M20 radiosonde app.
-APRS DIGI is a deliberately limited `WIDE1-1` fill-in digipeater with
-path-independent duplicate suppression and channel-busy protection.
+DIGI, opened with a long `SIDE2` press (`V/M` on the UV-K10 Pro) inside the APRS app, is a
+deliberately limited `WIDE1-1` fill-in digipeater with path-independent
+duplicate suppression and channel-busy protection.
 KISS TNC makes the radio the TNC of APRSdroid (or any KISS client) over the
 USB-C cable: the phone runs the APRS application, the radio demodulates and
 transmits.
@@ -194,12 +196,17 @@ frame in an APRS log in the external flash (8 KiB, 40 to 80 frames of the usual
 100 bytes, the oldest dropped first), which survives a switch-off. Turn `AprsRx`
 on in the Radio menu to decode in the background from power-on, while the radio
 is used normally; it is off by default because listening keeps the radio out of
-power save. The APRS RX app shows the log and keeps decoding while it is open,
-`AprsRx` on or off; the `APRS` side-key action opens it. The frames received
-since APRS RX was last open and still in the log show as a count (up to 99) in
-the status bar, in the slot of the key-lock, F, mute and light icons while none
-of them is shown; opening APRS RX clears it. Background decoding pauses while
+power save. The RX screen of the APRS app shows the log and keeps decoding
+while it is open, `AprsRx` on or off; the `APRS` side-key action opens it. The
+frames received since the RX screen was last open and still in the log show as a
+count (up to 99) in the status bar, in the slot of the key-lock, F, mute and
+light icons while none of them is shown; opening the RX screen clears it. Background decoding pauses while
 another overlay app runs.
+
+The Service edition has neither the APRS decoder, the overlay apps nor
+RescueOps, but the same menus as Fusion: `AprsRx`, `AprsAk`, `AprsBn` and
+`SetKey` show `N/A` there, with the value kept for Fusion, and cannot be edited
+(double beep). The actions that need what Service lacks show `N/A`.
 
 ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
 channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus
@@ -222,8 +229,8 @@ the spectrum and a sonogram, the two main peaks and the level difference
 between two tones (DTMF, FSK, Bell 202...). Both work in FM, AM and USB.
 
 > [!IMPORTANT]
-> Overlay apps, including APRS RX, APRS TX and APRS DIGI, are experimental parts of
-> Fusion. Use the app files supplied with the same firmware release so their ABI
+> Overlay apps, including APRS with its RX, TX and DIGI modes, are experimental
+> parts of Fusion. Use the app files supplied with the same firmware release so their ABI
 > and required capabilities match the installed firmware.
 
 To write your own app and share it through UV Studio's Community tab, see
@@ -385,7 +392,7 @@ To write your own app and share it through UV Studio's Community tab, see
 #### AirCopy (Service edition)
 
 AirCopy can transfer one 128-channel bank, the radio settings, or all memory
-banks and settings in one operation. The settings include the APRS RX option
+banks and settings in one operation. The settings include the APRS options
 and `MyCall`. Version 6.1 adds a stop-and-wait protocol
 with acknowledgements in both directions:
 
@@ -462,7 +469,7 @@ the receiving radio must be restarted after a successful Flash clone.
   - Fox Hunt,
   - Beacon,
   - ToneCall (launches the ToneCall overlay app),
-  - APRS (Fusion: launches the APRS RX overlay app on the APRS log).
+  - APRS (Fusion: opens the APRS overlay app on APRS RX, the APRS log).
 
 ### Reliability and optimization
 
