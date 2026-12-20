@@ -1,5 +1,9 @@
 # APRS TX: on-radio APRS position beacon (work in progress)
 
+> Legacy standalone screen retained as a reference for the paged `APRS` app. The
+> resident scheduler no longer discovers or launches this 4K application;
+> installing it is not required.
+
 Sends one APRS position frame (AX.25 UI frame, Bell 202 AFSK 1200 bauds) on the
 TX VFO at each press of PTT or MENU. Companion of [APRS RX](../aprsrx/README.md),
 which is also the test receiver.
@@ -7,7 +11,7 @@ which is also the test receiver.
 | Step | State |
 |---|---|
 | Frame and bit stream model (`test/tx_model.py`) | **Done**: identical to the RX app's AX.25 reference, decoded by the RX model |
-| Radio app (`aprstx_app.c`) | **v0.1 works on the radio** (2026-09-30); v0.2-v0.7 add and refine the original editor and display; v0.8 introduces APRS Edit; v0.9 moves the complete beacon-profile editor into APRS Edit; v1.0-v1.2 extend comments to five editor lines and 89 characters; v1.3 adds the editable source callsign; v1.4 changes the default comment; v1.5 adds the beacon timer (key 3), **works on the radio** (2026-10-13); v1.7 adds the round trip to APRS Edit; v1.9 uses a live K5Viewer GPS fix when available |
+| Radio app (`aprstx_app.c`) | **v0.1 works on the radio** (2026-09-30); v0.2-v0.7 add and refine the original editor and display; v0.8 introduces APRS Edit; v0.9 moves the complete beacon-profile editor into APRS Edit; v1.0-v1.2 extend comments to five editor lines and 89 characters; v1.3 adds the editable source callsign; v1.4 changes the default comment; v1.5 adds the beacon timer (key 3), **works on the radio** (2026-10-13); v1.7 adds the round trip to APRS Edit; v1.9 uses a live GPS fix when available; v2.0 can execute one resident beacon/ACK job without entering its UI |
 | On-air test: APRS RX on a second radio, FT3D | **Done** (2026-09-30, v0.1: frames received by a UV-K1 running APRS RX and by the FT3D, first try, default level 66 and twist 0) |
 
 ## Station settings (`gen_assets.py`, then rebuild)
@@ -16,9 +20,9 @@ which is also the test receiver.
 |---|---|
 | Source | the radio's `MyCall` callsign (1-6 uppercase letters/digits for AX.25, API `my_call`) + `SSID` = 7 (0-15, 0 = none), both editable in APRS Edit |
 | `DEST` | `APZK5` (APZ = experimental software) |
-| `PATH` | `1` = `WIDE1-1`, an index in `PATHS`: `DIRECT` (no digipeater), `WIDE1-1`, `WIDE1-1,WIDE2-1`, `ARISS`; editable in APRS Edit |
+| `PATH` | `1` = `WIDE1-1`, an index in `PATHS`: `DIRECT`, `WIDE1-1`, `WIDE1-1,WIDE2-1`, `ARISS`, `WIDE2-2`, `WIDE1-1,WIDE2-2`; editable in APRS Edit |
 | `LAT`, `LON` | `4850.90N`, `00216.25E`: default position, editable in APRS Edit |
-| `SYMBOL` | `/[` (person): one of 48 symbols, editable in APRS Edit |
+| `SYMBOL` | `/[` (person): one of 49 symbols, editable in APRS Edit |
 | `COMMENT` | `Portable, UV-K5/K1 F4HWN firmware (github.com/armel)` by default; up to 89 characters, editable with the companion APRS Edit app |
 
 Frame sent: `F4HWN-7>APZK5,WIDE1-1:!4850.90N/00216.25E[Portable, UV-K5/K1 F4HWN firmware (github.com/armel)` (97 bytes,
@@ -26,15 +30,17 @@ Frame sent: `F4HWN-7>APZK5,WIDE1-1:!4850.90N/00216.25E[Portable, UV-K5/K1 F4HWN 
 If the radio's `MyCall` is empty or not a plain 1-6 character uppercase
 alphanumeric callsign, the app shows `Set MyCall` and does not transmit.
 
-APRS Edit changes the SSID, position, path, symbol and comment without
+APRS Edit changes the SSID, fallback position, path, symbol and comment without
 duplicating the transmitter; they live in one versioned 110-byte profile asset
 (`APC8`). The callsign is not in it: APRS Edit's `Call` line edits the radio's
 `MyCall` setting. Reinstalling APRS TX restores the bundled defaults.
 
-With API level 4 firmware, each transmission first asks K5Viewer for a recent
-GPS fix. A fix forwarded by the Tab5 replaces `LAT` and `LON` in that frame
-only. If no fix was received in the last 15 seconds, APRS TX uses the position
-stored by APRS Edit. The profile is never modified by GPS reception.
+With API level 4 firmware, each transmission first asks for a recent live GPS
+fix. On the UV-K10 Pro, the onboard GNSS fix has priority; a position forwarded
+by a connected K5Viewer host is the next choice. If neither source has a valid
+recent fix, APRS TX uses the fallback position stored by APRS Edit. The live
+position replaces `LAT` and `LON` in that frame only: GPS reception never
+modifies the profile.
 
 APRS TX 1.4 and later require Labs firmware v6.2.0 or later, the first one whose
 configuration proxy lets APRS Edit change this profile: earlier firmware
@@ -56,7 +62,7 @@ Yaesu bitmap set is stored in the app assets; the editor keeps the full width.
 | 0 | Open APRS Edit. Its top-level `EXIT` saves the profile and returns directly to APRS TX; field-level `EXIT` still cancels only that field. If APRS Edit is absent, TX stays open and shows `No APRS Edit` |
 | F | Arm the next key's down direction (1, 2) or the beacon off (3), as FoxHunt's F; icon in the status bar while armed |
 | * | Scroll view / compact view (saved): compact shows the source in bold, then the path, the position `48 50.90N 002 16.25E`, the symbol and the comment in the tiny 3x5 font, 32 characters a row, without scroll |
-| EXIT | Quit (level, twist, view and beacon interval are saved); the beacon only runs while the app is open |
+| EXIT | Quit (level, twist, view and beacon interval are saved). With resident `AprsBn` enabled, the firmware continues this interval in the background; otherwise the beacon stops |
 
 The settings are saved within 2 s of a change. A radio switched off in APRS TX
 comes back in it at the next power-on, like any app, so a beacon interval that
@@ -64,15 +70,32 @@ was set counts down again from there: hold `EXIT` while switching on to start on
 the main screen instead.
 
 Paths: `DIRECT` (heard only by the stations and iGates in range), `WIDE1-1` (one
-repeat by a nearby digipeater), `WIDE1-1,2-1` (`WIDE1-1,WIDE2-1`: the usual
-mobile / portable path, two repeats), `ARISS` (the ISS digipeater RS0ISS, which
-ignores the WIDE aliases: set the VFO to 145.825 MHz for a pass; Doppler is about
-±3.5 kHz on 2 m and the digipeater is not always active).
+repeat by a nearby fill-in digipeater), `WIDE1-1,WIDE2-1` (the usual portable
+path through a fill-in plus one wide-area repeat), `ARISS` (the ISS digipeater
+RS0ISS: set the VFO to 145.825 MHz for a pass), `WIDE2-2` (two wide-area
+repeats) and `WIDE1-1,WIDE2-2` (up to three repeats, for deliberately sparse
+rural networks). Doppler through the ISS is about ±3.5 kHz on 2 m and its
+digipeater is not always active.
 
 APRS TX keeps only its operational settings in ordinary app config: level,
 twist, display view and beacon interval (5 bytes, magic `0xAA`). It migrates the
 first three from the former `0xA9` and `0xA8` layouts, with the beacon off. Beacon content belongs to the profile edited by
 APRS Edit.
+
+On firmware with the compact resident APRS service, `AprsBn` authorises
+background beacons after this app closes. The resident keeps only the interval,
+deadline and channel-access state. At a deadline it loads APRS TX 2.0 into the
+ordinary 4 KiB overlay workspace with a one-shot `BEACON` job; this app reads
+its profile/GPS, transmits with its normal modem and returns before drawing or
+turning the backlight on. `AprsAk` uses the same path with a short `ACK` job.
+This avoids a second modem and profile implementation in MCU flash. An older
+APRS TX remains usable interactively but is never entered as a silent worker.
+A beacon job waits while another overlay app owns the workspace. An ACK waits
+up to 30 s, then expires if that app is still open. Transmissions use the
+current TX VFO and never silently change its selected frequency.
+If battery-save or `SetOff` has put the BK4819 to sleep, a due job wakes the
+radio only, observes the normal clear-channel delay, transmits, then restores
+power-save without starting the LCD or backlight.
 
 ## How it transmits
 

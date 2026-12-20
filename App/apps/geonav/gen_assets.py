@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GeoNav UI, APRS TX profile proxy, latitude cosine table and the bitmaps of
+"""GeoNav UI, APRS profile proxy, latitude cosine table and the bitmaps of
 the azimuth dial and the message icon."""
 import math
 import os
@@ -15,12 +15,13 @@ from af_lcd import BOLD, TINY
 PROXY_MAGIC = cdefine("app_config_proxy.h", "APP_CONFIG_PROXY_MAGIC")
 PROFILE_MAGIC = cdefine("aprs_profile.h", "APRS_PROFILE_MAGIC")
 PROFILE_HEAD = cdefine("aprs_profile.h", "APRS_PROFILE_COMMENT")
-TARGET = b"APRS TX"
+PROFILE_OFFSET = cdefine("aprs_profile.h", "APRS_STORE_ASSET_OFFSET")
+TARGET = b"APRS"
 
 # GeoNav only reads the profile header through the configuration proxy. The
-# comment and callsign stay private to APRS TX/APRS Edit.
+# comment and callsign stay private to APRS.
 proxy = struct.pack("<I16sHBBI", PROXY_MAGIC, TARGET.ljust(16, b"\0"),
-                    0, PROFILE_HEAD, 0, PROFILE_MAGIC)
+                    PROFILE_OFFSET, PROFILE_HEAD, 0, PROFILE_MAGIC)
 if len(proxy) != 28:
     raise ValueError("configuration proxy descriptor layout changed")
 
@@ -31,7 +32,7 @@ UI = [
     ("T_OPEN_SOURCE", "From Sonde/APRS RX"),   # 18 normal-font chars: the full width
     ("T_QTH_MISSING", "QTH NOT SET"),
     ("T_USE_APRS_EDIT", "Set in APRS Edit"),
-    ("T_NEED_APRS_TX", "APRS TX required"),
+    ("T_NEED_APRS_TX", "APRS required"),
     ("T_BACK", "EXIT BACK"),
     ("T_AZ", "AZ"),
     ("T_ALT", "ALT"),

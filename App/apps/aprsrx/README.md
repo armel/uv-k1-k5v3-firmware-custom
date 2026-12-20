@@ -1,14 +1,25 @@
 # APRS RX: on-radio APRS receiver (work in progress)
 
+> Legacy standalone screen retained as source for the paged `APRS` app.
+> Installing it is not required when the big app is present.
+
 Goal: an overlay app that receives APRS (AX.25 UI frames, Bell 202 AFSK 1200
-bauds) and shows the frames received, one at a time. Since v2.0 (API level 5)
-the demodulator and the store are the firmware's: it decodes in
+bauds) and shows the frames received, one at a time. Since v2.0 (UV-K10 Pro,
+API level 5) the demodulator and the store are the firmware's: it decodes in
 `app/aprs.c` and keeps every frame in its APRS log in the external flash, in
 the background when the `AprsRx` setting is on and while this app runs. The
 app polls the decoder and browses the log (`aprs_ctl`). Out of the app, the
 firmware's status bar counts the frames received since it was last open and
 still in the log (up to 99, in the key-lock / F / mute / light slot when that
-slot is free); opening the app clears the count.
+slot is free). A direct message addressed to the station (the radio's `MyCall`, with the
+APRS profile's SSID) wakes
+the backlight and replaces that count with `M`; opening the app clears both.
+The optional resident `AprsAk` setting acknowledges numbered direct messages
+after the channel is clear, without retaining their text in RAM. APRS TX 2.0
+performs the one-shot frame construction and keying invisibly in the shared
+4 KiB overlay workspace. An ACK waits for that workspace for up to 30 s; if
+another app (including APRS RX) stays open longer, that ACK is dropped rather
+than overwriting the running app or transmitting an obsolete reply.
 
 Status:
 
@@ -72,7 +83,7 @@ rows occupy eight pixels in normal mode (3 rows at rest) or six in compact mode
 |---|---|
 | Status bar | `APRS RX` title, then a `WAIT` capsule until the first frame, the speaker icon while the speaker is on, then ▲ while rows or a newer frame are hidden above and ▼ while rows or an older frame are hidden below (x = 72-76 as in APRS TX, the speaker icon at x = 59-68; both drawn in one asset read) |
 | Lines 0-3 | One frame: source call in bold, fixed on line 0, with a capsule at the right (`2/87`, frame shown / frames in the log, 1 = newest; x >= 97); under it the body in the small font (18 characters a row, non-ASCII shown as `.`), 3 rows at a time, scrolled pixel by pixel with UP/DOWN: `>DEST,DIGI*,...` (as many path entries as fit two rows), then the info field, whole. For Mic-E (most Yaesu/Kenwood beacons, v0.3): latitude `48 50.89N`, longitude `002 16.25E`, speed km/h, course and symbol, the message type (`Off Duty`, `En Route`...), then altitude and comment without the device markers; for an uncompressed position (`!` `=` `/` `@`, v0.5): latitude, longitude, then the timestamp if any, the symbol (table + code) and the comment. Compressed positions stay raw text. A new frame is shown at once. Key * switches to the compact view (below) |
-| Lines 4-6 | Under a dotted separator (y=31), the frequency drawn as the main screen draws it (big digits up to the kHz, the last two in the small font), aligned left. A matching 20x20 bitmap from the 48-symbol Yaesu set is shown at x=108, y=33-52, on the right for decoded Mic-E and uncompressed positions; an overlay symbol (table `0`-`9` or `A`-`Z`, as `L&` or `D&`) without a bitmap of its own (`E0`, `YY`) shows the alternate-table symbol it is drawn over (`\&`), the overlay character staying readable in the body text; the area stays blank for an unknown or unavailable symbol |
+| Lines 4-6 | Under a dotted separator (y=31), the frequency drawn as the main screen draws it (big digits up to the kHz, the last two in the small font), aligned left. A matching 20x20 bitmap from the 49-symbol set (the 48-symbol Yaesu set plus `\c`) is shown at x=108, y=33-52, on the right for decoded Mic-E and uncompressed positions. In the paged **APRS** app, an overlay symbol (table `0`-`9` or `A`-`Z`, as `L&` or `D&`) without a bitmap of its own shows the alternate-table base (`\&`) plus a framed 3x5 qualifier in its top-left corner; the legacy standalone build shows the base only. The badge clears an 8x10 area: a 7x9 frame and a one-pixel white gutter at the right and bottom. Exact combinations with their own bitmap (`E0`, `YY`) keep that bitmap without a badge; the area stays blank for an unknown or unavailable symbol |
 | Bottom row y=49 | `-89dBm`: RSSI at the end of the frame shown. (v0.4-v0.5 also showed frames per slicer, `sl a/b/c`: on air the outer slicers found frames too; dropped in v0.6 to fit the speaker key) |
 
 Keys (UV-K5 and UV-K1):

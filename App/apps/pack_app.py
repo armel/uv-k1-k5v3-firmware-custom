@@ -58,6 +58,7 @@ FLAG_SHORTCUT_SHIFT = cdefine("app_overlay.h", "APP_FLAG_SHORTCUT_SHIFT")
 FLAG_PAGED     = cdefine("app_overlay.h", "APP_FLAG_PAGED")
 FLAG_LOG_SHIFT = cdefine("app_overlay.h", "APP_FLAG_LOG_SHIFT")  # record log sectors
 LOG_SECTORS_MAX = cdefine("app_overlay.h", "APP_LOG_SECTORS_MAX")
+FLAG_SILENT_SERVICE = cdefine("app_overlay.h", "APP_FLAG_SILENT_SERVICE")
 SECTOR_SIZE    = cdefine("app_overlay.h", "APP_SECTOR_SIZE")   # a page of the app pool
 MAP_MAX        = cdefine("app_overlay.h", "APP_MAP_MAX")       # sectors per app past its header page
 LEAF_MAGIC     = cdefine("app_overlay.h", "APP_LEAF_MAGIC")
@@ -149,6 +150,8 @@ def main():
     ap.add_argument("--log-sectors", type=int, default=0, metavar="N",
                     help=f"4 KiB sectors of record log (rec_log) the installer gives the "
                          f"app, past its code and assets (0 to {LOG_SECTORS_MAX})")
+    ap.add_argument("--silent-service", action="store_true",
+                    help="app accepts one-shot resident jobs without entering its UI")
     ap.add_argument("--shortcut", choices=SHORTCUTS, default="none",
                     help="resident quick action advertised by this app")
     ap.add_argument("--require", action="append", choices=CAPABILITIES, default=[],
@@ -205,6 +208,7 @@ def main():
              (FLAG_SAVE_SCREEN if a.save_screen else 0) |
              (FLAG_PAGED if paged else 0) |
              (a.log_sectors << FLAG_LOG_SHIFT) |
+             (FLAG_SILENT_SERVICE if a.silent_service else 0) |
              (SHORTCUTS[a.shortcut] << FLAG_SHORTCUT_SHIFT))
     required_caps = 0
     for capability in a.require:

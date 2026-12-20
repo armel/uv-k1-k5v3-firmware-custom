@@ -49,7 +49,7 @@ def pos_ok(d):
 
 
 def build_c(blob, D, call=CALL, pos=None, hemi=None, ssid=None, path=None, sym=None):
-    """aprstx_app.c build()"""
+    """aprstx_app.c buildBeacon()"""
     rd = lambda name: blob[D[name]:D[name] + D[name + "_LEN"]]
     profile = rd("F_PROFILE")
     assert int.from_bytes(profile[:4], "little") == 0x38435041
@@ -70,7 +70,11 @@ def build_c(blob, D, call=CALL, pos=None, hemi=None, ssid=None, path=None, sym=N
     f = bytearray(rd("F_DEST"))
     f += bytes(ord(call[i]) << 1 if i < len(call) else 0x40 for i in range(6))
     f.append(0x60 | (ssid << 1) | (0 if path else 1))
-    p = bytearray(rd("F_PATH")[:7 * path] if path < 3 else rd("F_PATH")[14:21])  # WIDEs, or ARISS
+    hops, at = path, 0
+    if hops >= 3:
+        at = (hops - 1) * 7
+        hops = 1 + (hops == 5)
+    p = bytearray(rd("F_PATH")[at:at + 7 * hops])
     if path: p[-1] |= 1                             # end of the address field
     f += p + b"\x03\xF0" + info.encode()
     c = 0xFFFF
@@ -140,11 +144,11 @@ def main():
     print("mutable APRS profile:", good, "(%d/%d comment chars)" % (profile[4], D["COMMENT_MAX"]))
     f = build_c(blob, D)
     ssid = default_ssid
-    WIDE = ["WIDE1-1", "WIDE2-1"]                                # gen_assets.py WIDE
-    HOPS = [[], WIDE[:1], WIDE, ["ARISS"]]                       # gen_assets.py PATHS
+    HOPS = [[], ["WIDE1-1"], ["WIDE1-1", "WIDE2-1"], ["ARISS"],
+            ["WIDE2-2"], ["WIDE1-1", "WIDE2-2"]]               # gen_assets.py PATHS
     info = "!4850.90N/00216.25E[Portable, UV-K5/K1 F4HWN firmware (github.com/armel)"          # gen_assets.py defaults
     ref = build("%s-%d" % (CALL, ssid) if ssid else CALL, dst="APZK5",
-                path=WIDE[:default_path], info=info)
+                path=HOPS[default_path], info=info)
     print("frame  ", decode(f), "(%d bytes)" % len(f))
     ok &= f == ref
     print("frame == ax25.build:", f == ref)
@@ -155,7 +159,7 @@ def main():
         full_comment.encode()
     full_frame = build_c(full_blob, D)
     full_ref = build("%s-%d" % (CALL, ssid) if ssid else CALL, dst="APZK5",
-                     path=WIDE[:default_path],
+                     path=HOPS[default_path],
                      info="!4850.90N/00216.25E[" + full_comment)
     ok &= full_frame == full_ref
     print("%d-character comment frame:" % D["COMMENT_MAX"], full_frame == full_ref)
@@ -175,7 +179,7 @@ def main():
     ok &= f2 == want
     print("edited position frame:", f2 == want, decode(f2))
     # SSID and path edited: every path, SSID 0 (no suffix) and 15
-    for sid, path in ((0, 0), (15, 1), (9, 2), (7, 3)):
+    for sid, path in ((0, 0), (15, 1), (9, 2), (7, 3), (4, 4), (12, 5)):
         f3 = build_c(blob, D, ssid=sid, path=path)
         want = build("F4HWN-%d" % sid if sid else "F4HWN", dst="APZK5", path=HOPS[path], info=info)
         ok &= f3 == want
@@ -185,7 +189,7 @@ def main():
                  info="!4850.90N/00216.25E#Portable, UV-K5/K1 F4HWN firmware (github.com/armel)")
     ok &= f3 == want
     print("selected /# symbol frame:", f3 == want, decode(f3))
-    good = default_ssid == 7 and default_path == 1 and default_sym < 48
+    good = default_ssid == 7 and default_path == 1 and default_sym < 49
     ok &= good
     print("profile defaults:", good, "SSID", default_ssid, "path", default_path,
           "symbol", default_sym)

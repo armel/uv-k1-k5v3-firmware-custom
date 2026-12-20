@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host checks for APRS DIGI path rewriting and duplicate identity."""
+"""Host checks for APRS DIGI rewriting, identity and resident-log delivery."""
 import os
 import struct
 import sys
@@ -28,6 +28,13 @@ def addresses(frame):
 def logical_key(frame):
     fields, end = addresses(frame)
     return frame[:14] + frame[end:-2]
+
+
+def unread_back_indices(seen, latest, log_count):
+    """APP_APRS_READ indices used to deliver new records oldest first."""
+    pending = (latest - seen) & 0xFFFF
+    pending = min(pending, log_count)
+    return list(range(pending - 1, -1, -1))
 
 
 def digipeat(frame, own="F4HWN-3", wide2=False):
@@ -71,6 +78,11 @@ def own_call(raw):
 
 
 def main():
+    assert unread_back_indices(10, 10, 20) == []
+    assert unread_back_indices(10, 13, 20) == [2, 1, 0]
+    assert unread_back_indices(0xFFFE, 1, 20) == [2, 1, 0]
+    assert unread_back_indices(10, 15, 2) == [1, 0]  # overwritten old records
+
     assert own_call("F4HWN") == "F4HWN-3"
     assert own_call("") is None                                  # MyCall unset
     assert own_call("F4HWN/P") is None                           # not AX.25

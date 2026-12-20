@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""APRS Edit texts, symbol table and declarative APRS TX profile proxy."""
+"""APRS Edit texts, symbol table and declarative APRS profile proxy."""
 import os, struct, sys
 
 sys.dont_write_bytecode = True
@@ -12,7 +12,8 @@ PROXY_MAGIC = cdefine("app_config_proxy.h", "APP_CONFIG_PROXY_MAGIC")
 PROFILE_MAGIC = cdefine("aprs_profile.h", "APRS_PROFILE_MAGIC")
 PROFILE_LEN = cdefine("aprs_profile.h", "APRS_PROFILE_LEN")
 COMMENT_MAX = cdefine("aprs_profile.h", "APRS_COMMENT_MAX")
-TARGET = b"APRS TX"
+PROFILE_OFFSET = cdefine("aprs_profile.h", "APRS_STORE_ASSET_OFFSET")
+TARGET = b"APRS"
 # The editor caps the comment at what fits above its bottom capsules in the
 # normal font without scrolling: 6 rows of 11 characters, less room for the
 # insertion cursor after the last one. The profile field stays COMMENT_MAX wide.
@@ -21,7 +22,7 @@ COMMENT_LIMIT = 64
 # app_config_proxy_t: magic, padded target name, target asset offset/length,
 # reserved byte, then the marker expected at the target offset.
 proxy = struct.pack("<I16sHBBI", PROXY_MAGIC, TARGET.ljust(16, b"\0"),
-                    0, PROFILE_LEN, 0, PROFILE_MAGIC)
+                    PROFILE_OFFSET, PROFILE_LEN, 0, PROFILE_MAGIC)
 if len(proxy) != 28:
     raise ValueError("configuration proxy descriptor layout changed")
 
@@ -37,7 +38,18 @@ UI = [
 ]
 
 MENU = ["Call", "SSID", "Lat", "Lon", "Path", "Symbol", "Comm."]
-PATHS = ["DIRECT", "WIDE1-1", "WIDE1-1,WIDE2-1", "ARISS"]   # APRS TX path order
+# Stored profile order. Each value contains two eight-byte display rows so
+# both WIDE pairs render without special-case editor code.
+PATHS = [
+    ("DIRECT", ""),
+    ("WIDE1-1", ""),
+    ("WIDE1-1", "WIDE2-1"),
+    ("ARISS", ""),
+    ("WIDE2-2", ""),
+    ("WIDE1-1", "WIDE2-2"),
+]
+PATH_ROWS = [first + "\0" * (8 - len(first)) + second
+             for first, second in PATHS]
 PRESETS = [
     ("PORTABLE", "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)"),
     ("MOBILE", "Mobile, UV-K5/K1 F4HWN firmware (github.com/armel)"),
@@ -56,8 +68,8 @@ for name, value in UI:
 menu_stride = 12
 a.table("T_MENU", MENU, stride=menu_stride)
 ui_size += len(MENU) * menu_stride
-path_stride = -(-(max(len(value) for value in PATHS) + 1) // 4) * 4
-a.table("T_PATHS", PATHS, stride=path_stride)
+path_stride = 16
+a.table("T_PATHS", PATH_ROWS, stride=path_stride)
 ui_size += len(PATHS) * path_stride
 preset_name_stride = 12
 a.table("T_PRESET_NAMES", PRESET_NAMES, stride=preset_name_stride)

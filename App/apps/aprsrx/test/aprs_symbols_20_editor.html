@@ -59,6 +59,17 @@
       border: 1px solid var(--p-line);
       background-color: #fff;
     }
+    #aprs-pixel-workbench .source-window.unavailable {
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background-image: none;
+      color: var(--p-muted);
+      text-align: center;
+    }
+    #aprs-pixel-workbench .source-window.unavailable::after {
+      content: attr(data-note);
+    }
     #aprs-pixel-workbench .matrix {
       display: grid;
       grid-template-columns: repeat(20, 1fr);
@@ -184,7 +195,7 @@
   <section class="shell" aria-label="Atelier de validation APRS 20 par 20">
     <header>
       <h1>APRS 20×20</h1>
-      <span>48 pictogrammes · validation pixel par pixel</span>
+      <span>49 pictogrammes · validation pixel par pixel</span>
     </header>
 
     <div class="stage">
@@ -205,7 +216,7 @@
 
     <div class="tools">
       <button id="undo-one" type="button">Rétablir ce picto</button>
-      <button id="undo-all" type="button">Rétablir les 48</button>
+      <button id="undo-all" type="button">Rétablir les 49</button>
       <button id="invert" type="button">Inverser les pixels</button>
       <button id="export-json" type="button">Exporter JSON</button>
       <label for="import-json">Importer JSON</label>
@@ -213,10 +224,10 @@
       <span id="save-status" class="save-status" aria-live="polite">Sauvegarde automatique active</span>
     </div>
 
-    <div id="symbols" class="symbols" aria-label="Sélection des 48 pictogrammes"></div>
+    <div id="symbols" class="symbols" aria-label="Sélection des 49 pictogrammes"></div>
 
     <details>
-      <summary>Afficher la planche complète</summary>
+      <summary>Afficher la planche source historique (48)</summary>
       <img src="./aprs_symbols_20_mockup.png" alt="Planche source des 48 pictogrammes APRS">
     </details>
   </section>
@@ -224,24 +235,72 @@
   <script>
     (() => {
       const root = document.getElementById('aprs-pixel-workbench');
-      const codes = ['/\x23','/X','/&','/Y',"/'",'/[','/-','/r','/.','/^','/0','/_','/:','/a','/;','/b','/<','/f','/>','\\a','\\i','/j','/E','/k','/I','/m','/K','/O','/P','/s','/R','/v','/y','/T','/U','/V','\\\x23','\\&','\\-','/W','\\_','\\0','E0','/Q','/`','YY','\\^','\\Y'];
-      const names = ['DIGI','HELICOPTER','HF GATEWAY','SAILBOAT','SMALL ACFT','PERSON','VHF HOUSE','REPEATER','X','LARGE ACFT','CIRCLE','WEATHER STN','FIRE','AMBULANCE','CAMPGROUND','BICYCLE','MOTORCYCLE','FIRE TRUCK','CAR','ARES','INDOOR DIGI','JEEP','EYE','TRUCK','TCP/IP','MIC-E REPEATER','SCHOOL','BALLOON','POLICE','POWERED SHIP','REC VEHICLE','VAN','YAGI','SSTV','BUS','ATV','OVERLAY DIGI','OVERLAY GATE','HF HOUSE','NWS SITE','WX DIGI','OVERLAY CIRCLE','ECHOLINK','QUAKE','DISH ANTENNA','YAESU RADIO','ALT AIRCRAFT','RADIOS/DEVICES'];
+      const codes = ['/\x23','/X','/&','/Y',"/'",'/[','/-','/r','/.','/^','/0','/_','/:','/a','/;','/b','/<','/f','/>','\\a','\\i','/j','/E','/k','/I','/m','/K','/O','/P','/s','/R','/v','/y','/T','/U','/V','\\\x23','\\&','\\-','/W','\\_','\\0','E0','/Q','/`','YY','\\^','\\Y','\\c'];
+      const names = ['DIGI','HELICOPTER','HF GATEWAY','SAILBOAT','SMALL ACFT','PERSON','VHF HOUSE','REPEATER','X','LARGE ACFT','CIRCLE','WEATHER STN','FIRE','AMBULANCE','CAMPGROUND','BICYCLE','MOTORCYCLE','FIRE TRUCK','CAR','ARES','INDOOR DIGI','JEEP','EYE','TRUCK','TCP/IP','MIC-E REPEATER','SCHOOL','BALLOON','POLICE','POWERED SHIP','REC VEHICLE','VAN','YAGI','SSTV','BUS','ATV','OVERLAY DIGI','OVERLAY GATE','HF HOUSE','NWS SITE','WX DIGI','OVERLAY CIRCLE','ECHOLINK','QUAKE','DISH ANTENNA','YAESU RADIO','ALT AIRCRAFT','RADIOS/DEVICES','CD TRIANGLE'];
+      const SOURCE_COUNT = 48;
+      const PIXELS_PER_SYMBOL = 20 * 20;
+      const SYMBOL_COUNT = codes.length;
       const sourceX = [17,189,362,535,708,881,1054,1227];
       const sourceY = [87,256,427,598,768,939];
-      // v3: slots redrawn for another symbol (absent from the source sheet), and the code they replaced
-      const replaced = {7:'/\\',19:'/g',20:'/C',40:'\\.',43:'I0',44:'W0'};
-      const REV = 3;
+      // Codes found at these indices in old editor exports, before the current
+      // production list repurposed the slots. Imports keep the production glyph.
+      const legacyCodes = {7:'/\\',19:'/g',20:'/C',40:'\\.',43:'I0',44:'W0'};
+      const REV = 5;
       const encoded = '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';
       const raw = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-      const original = new Uint8Array(48 * 400);
+      // The reference PNG predates eight redraws. Replace those source-sheet
+      // bytes with the exact logical masks currently in aprs_symbols_20.py.
+      const productionOverrides = {
+        5: 'AAAAAIDAwM7f39/fzsDAgAAAAAAAAAAAHx8A//8/P///AB8fAAAAAAAAAAAAAAAHBwAABwcAAAAAAAAA',
+        9: 'AAAAAACAwOD+///+4MCAAAAAAAAcDA4HBx8fB/////8HHx8HBw4MHAAAAAAABgcHAwcHAwcHBgAAAAAA',
+        10: 'AIDgcBgMDAYGBgYGBgwMGHDggAAAH3/ggAAAAAAAAAAAAACA4H8fAAAAAAABAwMGBgYGBgYDAwEAAAAA',
+        27: 'AADg+PwM5vr+/v7++uYM/PjgAAAAAAADBw4ZJ98/P98nGQ4HAwAAAAAAAAAAAAADBwcHBwMAAAAAAAAA',
+        37: 'AADAcBgIjMTm8vLmxIwIGHDAAAAADzDghg8fP3///38/Hw+G4DAPAAAAAAABAQMCBgQEBgIDAQEAAAAA',
+        41: 'gOB4HAyGxuPj4+Pj48aGDBx44IAff+CAAB8/f39/f39/Px8AgOB/HwAAAQMDBgYMDAwMDAwGBgMDAQAA',
+        42: 'AAAAAAAAAMBsHh5swAAAAAAAAAAAAACA4DYPDwYAAAYPDzbggAAAAAAAAwcHAwAAAAAAAAAAAwcHAwAA',
+        44: 'AODw2AgIGBAwYECAQCAQCAYGAAAAAQcfP358+PDi4cDDTngAAAAAAAAAAAAEBAYHBwcGBAQAAAAAAAAA'
+      };
+      for (const [index, value] of Object.entries(productionOverrides))
+        raw.set(Uint8Array.from(atob(value), c => c.charCodeAt(0)), Number(index) * 60);
 
-      for (let n = 0; n < 48; n++) {
+      const original = new Uint8Array(SYMBOL_COUNT * PIXELS_PER_SYMBOL);
+      for (let n = 0; n < SOURCE_COUNT; n++) {
         for (let y = 0; y < 20; y++) {
           for (let x = 0; x < 20; x++) {
-            original[n * 400 + y * 20 + x] = (raw[n * 60 + Math.floor(y / 8) * 20 + x] >> (y & 7)) & 1;
+            original[n * PIXELS_PER_SYMBOL + y * 20 + x] =
+              (raw[n * 60 + Math.floor(y / 8) * 20 + x] >> (y & 7)) & 1;
           }
         }
       }
+
+      // 49th production glyph, drawn and exported in v4: monochrome Civil
+      // Defense triangle with a centre suitable for a 3x5 negative overlay.
+      const proposedC = [
+        '00000000000000000000',
+        '00000001111110000000',
+        '00000111111111100000',
+        '00001110000001110000',
+        '00011000011000011000',
+        '00110000011000001100',
+        '00110000111100001100',
+        '01100000100100000110',
+        '01100001100110000110',
+        '01100001000010000110',
+        '01100011000011000110',
+        '01100010000001000110',
+        '01100110000001100110',
+        '00110111111111101100',
+        '00110000000000001100',
+        '00011000000000011000',
+        '00001110000001110000',
+        '00000111111111100000',
+        '00000001111110000000',
+        '00000000000000000000'
+      ];
+      const cOffset = (SYMBOL_COUNT - 1) * PIXELS_PER_SYMBOL;
+      proposedC.forEach((row, y) => {
+        for (let x = 0; x < 20; x++) original[cOffset + y * 20 + x] = row[x] === '1' ? 1 : 0;
+      });
 
       function packPixels(values) {
         const bytes = new Uint8Array(values.length / 8);
@@ -251,31 +310,26 @@
 
       function unpackPixels(encoded) {
         const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-        if (bytes.length !== 2400) throw new Error('Sauvegarde locale invalide');
-        const values = new Uint8Array(48 * 400);
+        if (bytes.length !== SYMBOL_COUNT * PIXELS_PER_SYMBOL / 8)
+          throw new Error('Sauvegarde locale invalide');
+        const values = new Uint8Array(SYMBOL_COUNT * PIXELS_PER_SYMBOL);
         for (let i = 0; i < values.length; i++) values[i] = (bytes[i >> 3] >> (i & 7)) & 1;
         return values;
       }
 
-      // drop what an older symbol list saved or exported in the replaced slots
-      function resetReplaced(values) {
-        for (const n in replaced) values.set(original.subarray(n * 400, n * 400 + 400), n * 400);
-        return values;
-      }
-
-      const storageKey = 'aprs-symbols-20-editor-v1';
+      const storageKey = 'aprs-symbols-20-editor-v3';
       let localSaved = null;
       try { localSaved = JSON.parse(localStorage.getItem(storageKey)); } catch (_) {}
       const saved = window.openai?.widgetState?.privateContent || localSaved;
       let pixels = new Uint8Array(original);
-      let selected = 5;
-      if (saved) {
+      let selected = SYMBOL_COUNT - 1;
+      if (saved?.rev === REV) {
         try {
           if (typeof saved.packed === 'string') pixels = unpackPixels(saved.packed);
-          else if (saved.pixels && saved.pixels.length === 19200)
+          else if (saved.pixels && saved.pixels.length === SYMBOL_COUNT * PIXELS_PER_SYMBOL)
             pixels = Uint8Array.from(saved.pixels, c => c === '1' ? 1 : 0);
-          if (saved.rev !== REV) resetReplaced(pixels);
-          selected = Number.isInteger(saved.selected) ? Math.max(0, Math.min(47, saved.selected)) : selected;
+          selected = Number.isInteger(saved.selected)
+            ? Math.max(0, Math.min(SYMBOL_COUNT - 1, saved.selected)) : selected;
         } catch (_) {}
       }
 
@@ -289,19 +343,19 @@
 
       function cells(container, index, editable) {
         container.replaceChildren();
-        for (let p = 0; p < 400; p++) {
+        for (let p = 0; p < PIXELS_PER_SYMBOL; p++) {
           const cell = document.createElement(editable ? 'button' : 'i');
           if (editable) {
             cell.type = 'button';
             cell.setAttribute('aria-label', `Pixel ${p % 20 + 1}, ${Math.floor(p / 20) + 1}`);
             cell.addEventListener('click', () => {
-              pixels[index * 400 + p] ^= 1;
+              pixels[index * PIXELS_PER_SYMBOL + p] ^= 1;
               renderSelected();
               renderMini(index);
               remember();
             });
           }
-          cell.classList.toggle('on', !!pixels[index * 400 + p]);
+          cell.classList.toggle('on', !!pixels[index * PIXELS_PER_SYMBOL + p]);
           container.appendChild(cell);
         }
       }
@@ -316,13 +370,25 @@
         cells(native, selected, false);
         selectedCode.textContent = codes[selected];
         sourceName.textContent = names[selected];
-        source.style.backgroundImage = selected in replaced ? 'none' : '';
-        const col = selected % 8;
-        const row = Math.floor(selected / 8);
-        const scale = source.clientWidth / 156;
-        source.style.backgroundSize = `${1400 * scale}px ${1120 * scale}px`;
-        source.style.backgroundPosition = `${-sourceX[col] * scale}px ${-sourceY[row] * scale}px`;
-        source.setAttribute('aria-label', `${codes[selected]} ${names[selected]}, planche source`);
+        const hasSource = selected < SOURCE_COUNT &&
+          !(selected in productionOverrides) && !(selected in legacyCodes);
+        source.classList.toggle('unavailable', !hasSource);
+        if (hasSource) {
+          source.style.backgroundImage = '';
+          source.removeAttribute('data-note');
+          const col = selected % 8;
+          const row = Math.floor(selected / 8);
+          const scale = source.clientWidth / 156;
+          source.style.backgroundSize = `${1400 * scale}px ${1120 * scale}px`;
+          source.style.backgroundPosition = `${-sourceX[col] * scale}px ${-sourceY[row] * scale}px`;
+          source.setAttribute('aria-label', `${codes[selected]} ${names[selected]}, planche source`);
+        } else {
+          source.style.backgroundImage = 'none';
+          source.dataset.note = selected === SYMBOL_COUNT - 1
+            ? 'Nouveau glyphe de production — modifiable'
+            : 'Le glyphe de production diffère de la planche source';
+          source.setAttribute('aria-label', source.dataset.note);
+        }
         [...symbols.children].forEach((button, i) => button.setAttribute('aria-pressed', String(i === selected)));
       }
 
@@ -351,7 +417,10 @@
           symbols: codes.map((code, index) => ({
             code,
             name: names[index],
-            pixels: Array.from(pixels.subarray(index * 400, index * 400 + 400), p => p ? '1' : '0').join('')
+            pixels: Array.from(
+              pixels.subarray(index * PIXELS_PER_SYMBOL, (index + 1) * PIXELS_PER_SYMBOL),
+              p => p ? '1' : '0'
+            ).join('')
           }))
         };
       }
@@ -359,14 +428,16 @@
       function pixelsFromDocument(document) {
         if (!document || document.format !== 'aprs-symbols-20' || document.version !== 1 ||
             document.width !== 20 || document.height !== 20 || !Array.isArray(document.symbols) ||
-            document.symbols.length !== 48) throw new Error('Format APRS 20x20 invalide');
+            ![SOURCE_COUNT, SYMBOL_COUNT].includes(document.symbols.length))
+          throw new Error('Format APRS 20x20 invalide');
         const next = new Uint8Array(original);
         document.symbols.forEach((symbol, index) => {
-          const old = !!symbol && symbol.code === replaced[index];    // v1/v2 file: keep the new drawing
+          const old = !!symbol && symbol.code === legacyCodes[index];
           if (!symbol || (symbol.code !== codes[index] && !old) || typeof symbol.pixels !== 'string' ||
               !/^[01]{400}$/.test(symbol.pixels)) throw new Error(`Symbole ${codes[index]} invalide`);
           if (old) return;
-          for (let p = 0; p < 400; p++) next[index * 400 + p] = symbol.pixels[p] === '1' ? 1 : 0;
+          for (let p = 0; p < PIXELS_PER_SYMBOL; p++)
+            next[index * PIXELS_PER_SYMBOL + p] = symbol.pixels[p] === '1' ? 1 : 0;
         });
         return next;
       }
@@ -383,16 +454,20 @@
       });
 
       root.querySelector('#undo-one').addEventListener('click', () => {
-        pixels.set(original.subarray(selected * 400, selected * 400 + 400), selected * 400);
+        pixels.set(
+          original.subarray(selected * PIXELS_PER_SYMBOL, (selected + 1) * PIXELS_PER_SYMBOL),
+          selected * PIXELS_PER_SYMBOL
+        );
         renderSelected(); renderMini(selected); remember();
       });
       root.querySelector('#undo-all').addEventListener('click', () => {
         pixels = new Uint8Array(original);
-        for (let i = 0; i < 48; i++) renderMini(i);
+        for (let i = 0; i < SYMBOL_COUNT; i++) renderMini(i);
         renderSelected(); remember();
       });
       root.querySelector('#invert').addEventListener('click', () => {
-        for (let p = 0; p < 400; p++) pixels[selected * 400 + p] ^= 1;
+        for (let p = 0; p < PIXELS_PER_SYMBOL; p++)
+          pixels[selected * PIXELS_PER_SYMBOL + p] ^= 1;
         renderSelected(); renderMini(selected); remember();
       });
       root.querySelector('#export-json').addEventListener('click', () => {
@@ -400,7 +475,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'aprs_symbols_20_edited_v3.json';
+        link.download = 'aprs_symbols_20_edited_v4.json';
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -412,7 +487,7 @@
         if (!file) return;
         try {
           pixels = pixelsFromDocument(JSON.parse(await file.text()));
-          for (let i = 0; i < 48; i++) renderMini(i);
+          for (let i = 0; i < SYMBOL_COUNT; i++) renderMini(i);
           renderSelected();
           remember();
           saveStatus.textContent = 'JSON importé et sauvegardé';
@@ -424,15 +499,14 @@
 
       window.addEventListener('openai:set_globals', event => {
         const next = event.detail?.globals?.widgetState?.privateContent;
-        if (!next) return;
+        if (!next || next.rev !== REV) return;
         try {
           if (typeof next.packed === 'string') pixels = unpackPixels(next.packed);
-          else if (next.pixels && next.pixels.length === 19200)
+          else if (next.pixels && next.pixels.length === SYMBOL_COUNT * PIXELS_PER_SYMBOL)
             pixels = Uint8Array.from(next.pixels, c => c === '1' ? 1 : 0);
           else return;
-          if (next.rev !== REV) resetReplaced(pixels);
-          selected = Math.max(0, Math.min(47, next.selected || 0));
-          for (let i = 0; i < 48; i++) renderMini(i);
+          selected = Math.max(0, Math.min(SYMBOL_COUNT - 1, next.selected || 0));
+          for (let i = 0; i < SYMBOL_COUNT; i++) renderMini(i);
           renderSelected();
         } catch (_) {}
       });

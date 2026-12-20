@@ -13,6 +13,7 @@
 #define LON_MAX_CAS  64800000L
 #define CIRCLE_CAS  129600000L
 #define BATTERY_MS       5000u
+#define POSITION_MS      1000u
 #define LOOP_MS            20u
 #define CX     ((int16_t)DIAL_R)    /* dial centre, both axes */
 #define COL_X              58u     /* right column, beside the dial */
@@ -75,7 +76,7 @@ static uint16_t bearing(int32_t east, int32_t north)
     return (uint16_t)(angle >= 360u ? 0u : angle);
 }
 
-static bool home_position(int32_t *lat, int32_t *lon)
+static bool live_position(int32_t *lat, int32_t *lon)
 {
     if (A->api_level >= APP_API_GPS && A->gps_position != NULL) {
         app_gps_position_t position;
@@ -86,6 +87,11 @@ static bool home_position(int32_t *lat, int32_t *lon)
         }
     }
 
+    return false;
+}
+
+static bool fallback_position(int32_t *lat, int32_t *lon)
+{
     uint8_t profile[APRS_PROFILE_COMMENT];
     for (uint8_t i = 0u; i < sizeof(profile); i++) profile[i] = 0u;
     A->cfg_load(profile, sizeof(profile));
@@ -94,7 +100,8 @@ static bool home_position(int32_t *lat, int32_t *lon)
                            ((uint32_t)profile[2] << 16) |
                            ((uint32_t)profile[3] << 24);
     const uint8_t *d = profile + APRS_PROFILE_POS;
-    if (magic != APRS_PROFILE_MAGIC || profile[APRS_PROFILE_HEMI] > 3u)
+    if (magic != APRS_PROFILE_MAGIC ||
+        (profile[APRS_PROFILE_HEMI] >> APRS_OVERLAY_SHIFT) > APRS_OVERLAY_MAX)
         return false;
     for (uint8_t i = 0u; i < APRS_POS_DIGITS; i++)
         if (d[i] > 9u) return false;
@@ -374,7 +381,8 @@ void app_main(const app_api_t *api)
     A = api;
     const int16_t received = A->handoff_read(&msg, sizeof(msg), from);
     const bool have_target = target_valid(&msg, received);
-    const bool have_home = home_position(&home_lat, &home_lon);
+    bool have_home = live_position(&home_lat, &home_lon);
+    if (!have_home) have_home = fallback_position(&home_lat, &home_lon);
     /* The target identifier goes to the status line: printable ASCII only. */
     uint8_t n = 0u;
     while (have_target && n < sizeof(msg.label) &&
@@ -397,6 +405,7 @@ void app_main(const app_api_t *api)
 
     uint8_t previous = APP_KEY_INVALID;
     uint32_t battery_at = A->ticks_ms();
+    uint32_t position_at = battery_at;
     for (;;) {
         const uint8_t key = A->get_key();
         if (key != previous && key == APP_KEY_EXIT) {
@@ -405,6 +414,21 @@ void app_main(const app_api_t *api)
         }
         previous = key;
         const uint32_t now = A->ticks_ms();
+        if (have_target && now - position_at >= POSITION_MS) {
+            int32_t lat, lon;
+            position_at = now;
+            /* Switch from the stored fallback as soon as a live fix appears.
+             * After that, keep the last live point across a short loss rather
+             * than jumping back to a possibly distant stored QTH. */
+            if (live_position(&lat, &lon) &&
+                (!have_home || lat != home_lat || lon != home_lon)) {
+                home_lat = lat;
+                home_lon = lon;
+                have_home = true;
+                draw_navigation(ui, &msg, home_lat, home_lon);
+                A->blit_full();
+            }
+        }
         if (now - battery_at >= BATTERY_MS) {
             battery_at = now;
             A->battery_sample(); status(ui, label); A->blit_status();

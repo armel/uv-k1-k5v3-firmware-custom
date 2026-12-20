@@ -32,7 +32,14 @@ def main():
     blob, defs = assets()
     preset_names = [b"CUSTOM", b"PORTABLE", b"MOBILE", b"QRP", b"TEST"]
     menu_names = [b"Call", b"SSID", b"Lat", b"Lon", b"Path", b"Symbol", b"Comm."]
-    path_names = [b"DIRECT", b"WIDE1-1", b"WIDE1-1,WIDE2-1", b"ARISS"]
+    path_rows = [
+        (b"DIRECT", b""),
+        (b"WIDE1-1", b""),
+        (b"WIDE1-1", b"WIDE2-1"),
+        (b"ARISS", b""),
+        (b"WIDE2-2", b""),
+        (b"WIDE1-1", b"WIDE2-2"),
+    ]
     presets = [
         b"Portable, UV-K5/K1 F4HWN firmware (github.com/armel)",
         b"Mobile, UV-K5/K1 F4HWN firmware (github.com/armel)",
@@ -46,27 +53,28 @@ def main():
         defs["CFG_PROXY"] == 0,
         len(descriptor) == 28,
         magic == 0x31505843,
-        target.rstrip(b"\0") == b"APRS TX",
-        offset == 0,
+        target.rstrip(b"\0") == b"APRS",
+        offset == 28,
         length == 110,
         reserved == 0,
         target_magic == 0x38435041,
         defs["PROFILE_LEN"] == 110,
-        defs["SYM_COUNT"] == 48,
+        defs["SYM_COUNT"] == 49,
         defs["SYM_CODES"] + defs["SYM_CODES_LEN"] == defs["UI_SIZE"],
         defs["KEYMAP"] == defs["UI_SIZE"],
         defs["KEYMAP_LEN"] == 50,
         defs["SYM_BITMAPS"] == defs["KEYMAP"] + defs["KEYMAP_LEN"],
-        defs["SYM_BITMAPS_LEN"] == 48 * 60,
+        defs["SYM_BITMAPS_LEN"] == 49 * 60,
         defs["PRESET_COUNT"] == len(preset_names),
         defs["TEMPLATE_COUNT"] == len(presets),
         all(blob[defs["T_MENU"] + i * defs["T_MENU_STRIDE"]:
                  defs["T_MENU"] + i * defs["T_MENU_STRIDE"] + len(name)] == name
             for i, name in enumerate(menu_names)),
-        defs["T_PATHS_LEN"] == len(path_names) * defs["T_PATHS_STRIDE"],
+        defs["T_PATHS_LEN"] == len(path_rows) * defs["T_PATHS_STRIDE"],
         all(blob[defs["T_PATHS"] + i * defs["T_PATHS_STRIDE"]:
-                 defs["T_PATHS"] + i * defs["T_PATHS_STRIDE"] + len(name)] == name
-            for i, name in enumerate(path_names)),
+                 defs["T_PATHS"] + (i + 1) * defs["T_PATHS_STRIDE"]] ==
+            first.ljust(8, b"\0") + second.ljust(8, b"\0")
+            for i, (first, second) in enumerate(path_rows)),
         all(blob[defs["T_PRESET_NAMES"] + i * defs["T_PRESET_NAMES_STRIDE"]:
                  defs["T_PRESET_NAMES"] + i * defs["T_PRESET_NAMES_STRIDE"] + len(name)] == name
             for i, name in enumerate(preset_names)),
@@ -84,6 +92,7 @@ def main():
         profile("X" * 89)[4] == 89,
         profile("X")[5:8] == bytes([0x17, 5, 0]),
         profile("X", path=3)[5] == 0x37,
+        profile("X", path=5)[5] == 0x57,
         len(profile("X")) == 110,
     ]
     try:
