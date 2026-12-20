@@ -215,8 +215,11 @@ static void foxLabel(char *out){
     char t[TEXT_MAX];
     char *o=put(out,T(t,T_FOX));
     if(g.foxFox==FOX_CALL||g.foxFox==FOX_CALL_MOE){
-        o=put(o,T(t,T_CALL));
-        if(g.foxFox==FOX_CALL_MOE){ *o++=' '; o=put(o,T(t,FOX_ID)); }
+        if(!g.foxCall[0]) o=put(out,T(t,T_NOCALL));   /* bare MOE is sent */
+        else {
+            o=put(o,T(t,T_CALL));
+            if(g.foxFox==FOX_CALL_MOE){ *o++=' '; o=put(o,T(t,FOX_ID)); }
+        }
     } else o=put(o,T(t,FOX_ID+g.foxFox*FOX_ID_STRIDE));
     *o='\0';
 }
@@ -500,7 +503,7 @@ void app_main(const app_api_t *api){
     /* Locks, holds and the F2A keying mode start zeroed (.bss). */
     g.beaconIdle=IDLE_DEF; g.beaconTx=TX_DEF; g.foxFox=FOX_CALL_MOE; g.calSteps=CAL_DEFAULT;
     g.prevKey=APP_KEY_INVALID; g.power=POWER_NONE;
-    A->boot_callsign(g.foxCall,sizeof(g.foxCall));
+    A->my_call(g.foxCall,sizeof(g.foxCall));
     loadConfig();
     g.xtalBase=A->bk_read(REG_XTAL);
     g.hasPower=API_HAS_TX_POWER(A);

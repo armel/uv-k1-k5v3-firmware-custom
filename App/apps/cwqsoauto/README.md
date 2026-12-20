@@ -29,6 +29,18 @@ The archive directory follows the existing V7 repository convention; it does
 not change the target branch. The embedded APP is byte-identical. Old approved
 imports retain their executable; old formats without names expose contents only.
 
+## MyCall
+
+Unlike the other CW and APRS apps, CW QSO Auto does not read the radio's
+`MyCall` setting (Radio menu, APRS Edit, CW Mem Edit) and never shows
+`Set MyCall`: its callsign is the literal text of messages 01 and 02, edited in
+[editor.html](editor.html). This exclusion is deliberate, for now. The overlay
+uses 4084 of its 4096 bytes, BSS included, and reading MyCall at run time
+(a `{CALL}` token expanded like `{RST}`, plus the `Set MyCall` message) needs
+roughly 25 to 40 more. It would also change the executable that the editor
+embeds and checks. Adopting MyCall is left for a later version that frees
+that room.
+
 ## Controls
 
 | Control | Main screen |

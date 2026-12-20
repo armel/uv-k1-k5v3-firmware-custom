@@ -14,7 +14,7 @@ which is also the test receiver.
 
 | Setting | Default |
 |---|---|
-| Source | optional profile callsign (1-6 uppercase letters/digits) + `SSID` = 7 (0-15, 0 = none), editable in APRS Edit; an empty profile callsign uses API `boot_callsign` |
+| Source | the radio's `MyCall` callsign (1-6 uppercase letters/digits for AX.25, API `my_call`) + `SSID` = 7 (0-15, 0 = none), both editable in APRS Edit |
 | `DEST` | `APZK5` (APZ = experimental software) |
 | `PATH` | `1` = `WIDE1-1`, an index in `PATHS`: `DIRECT` (no digipeater), `WIDE1-1`, `WIDE1-1,WIDE2-1`, `ARISS`; editable in APRS Edit |
 | `LAT`, `LON` | `4850.90N`, `00216.25E`: default position, editable in APRS Edit |
@@ -23,12 +23,13 @@ which is also the test receiver.
 
 Frame sent: `F4HWN-7>APZK5,WIDE1-1:!4850.90N/00216.25E[Portable, UV-K5/K1 F4HWN firmware (github.com/armel)` (97 bytes,
 ~0.98 s on the air: 50 ms of tone settle, 40 flags = 267 ms, the frame, 3 flags).
-If neither the profile nor boot message supplies a plain 1-6 character uppercase
-alphanumeric callsign, the app shows `No callsign` and does not transmit.
+If the radio's `MyCall` is empty or not a plain 1-6 character uppercase
+alphanumeric callsign, the app shows `Set MyCall` and does not transmit.
 
-APRS Edit changes the callsign, SSID, position, path, symbol and comment without
-duplicating the transmitter. APRS TX 1.3 and later store them in one versioned 117-byte
-profile asset. Reinstalling APRS TX restores the bundled defaults.
+APRS Edit changes the SSID, position, path, symbol and comment without
+duplicating the transmitter; they live in one versioned 110-byte profile asset
+(`APC8`). The callsign is not in it: APRS Edit's `Call` line edits the radio's
+`MyCall` setting. Reinstalling APRS TX restores the bundled defaults.
 
 With API level 4 firmware, each transmission first asks K5Viewer for a recent
 GPS fix. A fix forwarded by the Tab5 replaces `LAT` and `LON` in that frame
@@ -102,7 +103,7 @@ SPI writes, a few tens of µs out of 833. `tx_mute` + `tx_end` restore RX.
 
 `test/tx_model.py` (needs `../aprsrx/test`): the versioned profile, frame from
 the real assets vs `ax25.build`, bit stream vs `ax25.hdlc_bits`, invalid
-callsigns refused, profile callsign precedence, an edited position (south/west), every path with SSID 0, 15
+MyCall callsigns refused, an edited position (south/west), every path with SSID 0, 15
 and 9, a selected symbol, the position limits, then
 AFSK (continuous phase or reset, tw 0/+4, TX path twist 0/+5 dB) decoded by the
 RX model through its RAW and STD audio paths, with and without noise.

@@ -80,9 +80,9 @@ if MEM_VARIANT:
     U = lambda n: cdefine("cwmem/cwmem_user.h", n)
     # The user block (cwmem/cwmem_user.h) starts the assets: CW Mem Edit
     # writes it in place through the configuration proxy. The callsign is
-    # empty (boot message LINE 1) until the editor sets one.
+    # the radio's MyCall, not part of it.
     CUSTOM = ["UR RST 599 599", "NAME", "QTH"]
-    user = struct.pack("<I", U("MEMU_MAGIC")) + b"\0" * U("MEMU_CALL_MAX")
+    user = struct.pack("<I", U("MEMU_MAGIC"))
     user += b"".join(m.encode().ljust(U("MEMU_MSG_STRIDE"), b"\0") for m in CUSTOM)
     assert len(user) == U("MEMU_LEN") and len(CUSTOM) == U("MEMU_MSG_COUNT")
     a.prefix("MEM_USER", user)
@@ -100,6 +100,7 @@ if MEM_VARIANT:
     # appended, 7 to 9 the start of their custom message.
     a.table("T_LABEL", ["1 CQ", "2 ", "3 5NN ", "4 TU", "5 TU 73", "6 QRZ?",
                         "7 ", "8 ", "9 "])
+    a.text("T_NOCALL", "Set MyCall")   # capsule 2 while MyCall is empty
     a.text("T_NOEDIT", "NO EDIT")
     a.text("T_WPM", " WPM")
     a.table("T_START", ["Open CW Mem from", "CW Keyer or CW USB", "with key 7"])

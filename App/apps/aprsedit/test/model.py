@@ -18,17 +18,14 @@ def assets():
     return blob, defs
 
 
-def profile(text, pos=None, hemi=0, ssid=7, path=1, symbol=5, callsign=""):
+def profile(text, pos=None, hemi=0, ssid=7, path=1, symbol=5):
+    """aprs_profile.h "APC8": no callsign, the Call line edits MyCall."""
     raw = text.encode("ascii")
     if len(raw) > 89 or any(c < 32 or c > 126 for c in raw):
         raise ValueError("invalid APRS comment")
-    call = callsign.encode("ascii")
-    if len(call) > 6 or any(not (48 <= c <= 57 or 65 <= c <= 90) for c in call):
-        raise ValueError("invalid APRS callsign")
     pos = pos or [4, 8, 5, 0, 9, 0, 0, 0, 2, 1, 6, 2, 5]
-    return struct.pack("<IBBBB", 0x37435041, len(raw), path << 4 | ssid,
-                       symbol, hemi) + bytes(pos) + raw.ljust(89, b" ") + \
-        bytes([len(call)]) + call.ljust(6, b" ")
+    return struct.pack("<IBBBB", 0x38435041, len(raw), path << 4 | ssid,
+                       symbol, hemi) + bytes(pos) + raw.ljust(89, b" ")
 
 
 def main():
@@ -51,10 +48,10 @@ def main():
         magic == 0x31505843,
         target.rstrip(b"\0") == b"APRS TX",
         offset == 0,
-        length == 117,
+        length == 110,
         reserved == 0,
-        target_magic == 0x37435041,
-        defs["PROFILE_LEN"] == 117,
+        target_magic == 0x38435041,
+        defs["PROFILE_LEN"] == 110,
         defs["SYM_COUNT"] == 48,
         defs["SYM_CODES"] + defs["SYM_CODES_LEN"] == defs["UI_SIZE"],
         defs["KEYMAP"] == defs["UI_SIZE"],
@@ -87,20 +84,13 @@ def main():
         profile("X" * 89)[4] == 89,
         profile("X")[5:8] == bytes([0x17, 5, 0]),
         profile("X", path=3)[5] == 0x37,
-        profile("X", callsign="F4HWN")[110:117] == b"\x05F4HWN ",
-        profile("X")[110:117] == b"\x00      ",
+        len(profile("X")) == 110,
     ]
     try:
         profile("X" * 90)
         checks.append(False)
     except ValueError:
         checks.append(True)
-    for callsign in ("F4HWN73", "f4hwn", "F4/HWN"):
-        try:
-            profile("X", callsign=callsign)
-            checks.append(False)
-        except ValueError:
-            checks.append(True)
     ok = all(checks)
     print("APRS Edit model: all checks passed" if ok else "APRS Edit model: failure")
     return 0 if ok else 1

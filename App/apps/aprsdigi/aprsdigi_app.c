@@ -7,7 +7,7 @@
  * The receiver is the APRS RX Bell 202 software demodulator. A valid AX.25 UI
  * frame is eligible when WIDE1-1 is its first unused path address, or WIDE2-1
  * when the extended mode is selected. That address is replaced in place by
- * the APRS Edit callsign (else the boot callsign) with SSID 3 and the H bit,
+ * the radio's MyCall callsign with SSID 3 and the H bit,
  * then the FCS is rebuilt and the APRS TX tone generator sends it. Logical
  * packet hashes suppress duplicates for 30 seconds, ignoring path and FCS.
  *
@@ -457,21 +457,13 @@ reset:
     }
 }
 
-/* The APRS Edit callsign, read from the APRS TX profile through the
- * configuration proxy; the boot callsign when it is AUTO or APRS TX is absent. */
+/* The radio's MyCall callsign (APRS Edit edits it too). */
 static bool makeOwn(const app_api_t *A){
-    uint8_t p[APRS_PROFILE_LEN];
-    char raw[12];
-    uint32_t magic;
-    A->cfg_load(p,sizeof p);
-    memcpy(&magic,p,sizeof magic);
-    uint8_t n=p[APRS_PROFILE_CALL_LEN];
-    if(magic==APRS_PROFILE_MAGIC&&n&&n<=APRS_CALL_MAX){
-        memcpy(raw,p+APRS_PROFILE_CALL,n); raw[n]='\0';
-    }else A->boot_callsign(raw,sizeof raw);
-    n=0;
+    char raw[APP_MY_CALL_MAX+1u];
+    uint8_t n=0;
+    A->my_call(raw,sizeof raw);
     while(raw[n]){
-        if(n>=6u||!callChar((uint8_t)raw[n])||raw[n]==' ') return false;
+        if(n>=APRS_CALL_MAX||!callChar((uint8_t)raw[n])||raw[n]==' ') return false;
         g.call[n]=raw[n]; g.own[n]=(uint8_t)(raw[n]<<1); n++;
     }
     if(!n) return false;

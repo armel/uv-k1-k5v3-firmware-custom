@@ -537,17 +537,20 @@ static void draw(void){
 }
 
 /* ---- a test frame to the host (key 2): checks the USB link without RF.
- * The frame is in the assets (APZK1, a blank source, UI, the info field);
- * only the boot-message callsign is written into the source address. ---- */
+ * The frame is in the assets (APZK1, NOCALL as the source, UI, the info
+ * field); the MyCall callsign replaces NOCALL only when it is a valid AX.25
+ * source, 1-6 letters or digits, as the APRS encoders require: F4XXX/P or a
+ * 7-character call keeps NOCALL. my_call fills call[] up to 7 characters, so
+ * a longer MyCall stops the scan at n = 7. ---- */
 static void sendTest(void){
     uint8_t f[TESTF_LEN];
     char call[8];
     g.A->asset_read(TESTF,f,TESTF_LEN);
-    g.A->boot_callsign(call,sizeof call);
-    if(call[0]){                              /* else NOCALL stays */
-        uint8_t i=0;
-        for(;i<6u && call[i];i++) f[7+i]=(uint8_t)(call[i]<<1);
-        for(;i<6u;i++) f[7+i]=' '<<1;
+    g.A->my_call(call,sizeof call);
+    uint8_t n=0;
+    while((call[n]>='A'&&call[n]<='Z')||(call[n]>='0'&&call[n]<='9')) n++;
+    if(n && n<=6u && !call[n]){
+        for(uint8_t i=0;i<6u;i++) f[7+i]=(uint8_t)((i<n?call[i]:' ')<<1);
     }
     kissSend(f,TESTF_LEN);
 }

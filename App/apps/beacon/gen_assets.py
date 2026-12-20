@@ -13,6 +13,7 @@ a.text("T_TX", "TX")
 a.text("T_IDLE", "IDLE")
 a.text("T_FOX", "FOX ")
 a.text("T_CALL", "CALL")
+a.text("T_NOCALL", "Set MyCall")   # the FOX tag of a CALL id while MyCall is empty
 a.text("T_A1A", "A1A")
 a.text("T_F2A", "F2A")
 a.text("T_XTAL", "XTAL ")

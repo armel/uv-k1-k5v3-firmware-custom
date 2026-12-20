@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""CW Mem Edit texts, keymap and the configuration proxy to CW Mem's user block."""
+"""CW Mem Edit texts, keymap and the configuration proxy to CW Mem's user block
+(the custom messages; the CALL line edits the radio's MyCall)."""
 
 import os
 import struct
@@ -26,8 +27,7 @@ a.prefix("CFG_PROXY", proxy)
 a.text("T_TITLE", "CW MEM EDIT")
 a.text("T_VERSION", os.environ.get("APP_VER", "dev"))
 a.table("T_ITEM", ["CALL ", "7 ", "8 ", "9 "])
-a.text("T_LINE1", " (LINE 1)")
-a.text("T_NOCALL", "NOT SET")
+a.text("T_NOCALL", "Set MyCall")   # MyCall empty, as everywhere
 a.text("T_MISSING", "Install CW Mem")
 a.text("T_HINT_INDEX", "UP/DN SEL  MENU EDIT  EXIT SAVE")
 a.text("T_HINT_EDIT1", "0-9 TAP, HOLD DIGIT  F ERASE")

@@ -5,7 +5,7 @@
 # them in one asset_read into a word-aligned stack block, so every text costs a
 # 2-byte sp-relative add instead of a literal-pool load and a pool word.
 # The frame parts are AX.25-encoded here (addresses shifted left, SSID bytes):
-# the app adds the source (profile or boot-message callsign + SSID), the path (the first 0,
+# the app adds the source (the radio's MyCall + SSID), the path (the first 0,
 # 1 or 2 entries of WIDE, or ARISS alone; end-of-address bit set by the app), the position and
 # the FCS. APRS Edit updates the mutable profile prefix. Edit the station
 # defaults below, then rebuild;
@@ -22,7 +22,6 @@ from aprs_symbols_20 import BITMAPS, BYTES_PER_ICON, CODES, WIDTH
 APRS_PROFILE_MAGIC = cdefine("aprs_profile.h", "APRS_PROFILE_MAGIC")
 APRS_PROFILE_LEN = cdefine("aprs_profile.h", "APRS_PROFILE_LEN")
 APRS_COMMENT_MAX = cdefine("aprs_profile.h", "APRS_COMMENT_MAX")
-APRS_CALL_MAX = cdefine("aprs_profile.h", "APRS_CALL_MAX")
 
 # ---- station settings ----
 SSID = 7                                   # F4HWN-7 (0-15, 0 = no SSID)
@@ -43,7 +42,7 @@ UI = [
     ("T_TITLE",  TITLE),
     ("T_TX",     TX_CAPS),
     ("T_DENIED", "TX denied"),
-    ("T_NOCALL", "No callsign"),
+    ("T_NOCALL", "Set MyCall"),     # MyCall empty or not AX.25
     ("T_NOEDIT", "No APRS Edit"),
     ("T_LVL",    "lvl "),
     ("T_TW",     "  tw "),
@@ -77,8 +76,8 @@ a = Assets("APRSTX")
 comment = COMMENT.encode("ascii")
 a.prefix("F_PROFILE", struct.pack("<IBBBB", APRS_PROFILE_MAGIC, len(comment),
          PATH << 4 | SSID, CODES.index(SYMBOL), HEMI) + bytes(POS) +
-         comment.ljust(APRS_COMMENT_MAX, b" ") + bytes([0]) + b" " * APRS_CALL_MAX)
-if APRS_PROFILE_LEN != 8 + len(POS) + APRS_COMMENT_MAX + 1 + APRS_CALL_MAX:
+         comment.ljust(APRS_COMMENT_MAX, b" "))
+if APRS_PROFILE_LEN != 8 + len(POS) + APRS_COMMENT_MAX:
     raise ValueError("APRS profile layout changed")
 a.const("COMMENT_MAX", APRS_COMMENT_MAX)
 ui_size = APRS_PROFILE_LEN

@@ -507,7 +507,7 @@ class Emu:
         elif name == "af_capture_sample":
             self.tick(0.005)
             self.ret(self.audio_sample())
-        elif name == "boot_callsign":
+        elif name == "my_call":
             buf, n = self.r(0), self.r(1)
             if n:
                 u.mem_write(buf, sc.get("callsign", "F4HWN").encode()[:n - 1] + b"\0")
@@ -624,7 +624,7 @@ class Emu:
 def aprs_home(lat_d, lat_m100, lon_d, lon_m100, hemi=0):
     """APRS TX profile prefix as APRS Edit saves it (aprs_profile.h)."""
     digits = [int(c) for c in f"{lat_d:02d}{lat_m100:04d}{lon_d:03d}{lon_m100:04d}"]
-    return struct.pack("<I", 0x37435041) + bytes([0, 0, 0, hemi]) + bytes(digits)
+    return struct.pack("<I", 0x38435041) + bytes([0, 0, 0, hemi]) + bytes(digits)
 
 
 def fox_rssi(t, rng, f=None):

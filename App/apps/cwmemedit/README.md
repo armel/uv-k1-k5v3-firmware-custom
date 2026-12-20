@@ -8,7 +8,7 @@ menu.
 
 ## Requirements and install
 
-- F4HWN Fusion firmware with overlay ABI 1 and API level 3.
+- F4HWN Fusion firmware with overlay ABI 1 and API level 6 (`my_call_set`).
 - `CW Mem` installed: CW Mem Edit writes CW Mem's user block. Without it, the
   app shows `Install CW Mem` and saves nothing.
 - Build: `./compile-app.sh cwmemedit`, output `build/Apps/CWMemEdit.app`;
@@ -22,10 +22,9 @@ The list shows four rows: `CALL`, `7`, `8` and `9`.
 - `MENU`: edit it.
 - `EXIT`: save the changes and leave.
 
-`CALL` shows the callsign CW Mem sends: the one set here or, when none is set,
-the callsign of the boot message, shown as `F4WAT (LINE 1)`, or `NOT SET`.
-Editing an empty `CALL` starts from the LINE 1 callsign. Leave it empty to
-keep following LINE 1.
+`CALL` is the callsign CW Mem sends: the radio's `MyCall` setting (also in the
+Radio menu and the APRS Edit `Call` line), `Set MyCall` when empty. MENU
+confirms it for every app; the loader writes it when the app exits.
 
 In a row, text entry works as in APRS Edit:
 
@@ -44,8 +43,10 @@ The callsign holds up to 10 characters, a message up to 31.
 
 ## Storage
 
-The changes are written to CW Mem's user block (`../cwmem/cwmem_user.h`)
-through the configuration proxy, after the app closes. Installing or
+The messages are written to CW Mem's user block (`../cwmem/cwmem_user.h`)
+through the configuration proxy, after the app closes. `CALL` is the radio's
+`MyCall`, staged when MENU confirms it and written when the app exits (API level
+6, `my_call_set`); switching the radio off inside the app loses it. Installing or
 updating CW Mem with UV Studio resets that block to the defaults.
 
 ## Credits

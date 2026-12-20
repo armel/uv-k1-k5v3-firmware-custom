@@ -4,12 +4,14 @@ APRS Edit is the companion profile editor for APRS TX. It edits the source
 callsign, SSID, position, digipeater path, APRS symbol and comment without
 duplicating the transmitter, AX.25 encoder or AFSK generator.
 
-The profile is a versioned 117-byte block. Its comment field holds up to 89 printable
-ASCII characters, of which the editor uses 64 (what fits on screen without scrolling), and its optional callsign holds up to six uppercase letters or
-digits. An empty callsign displays `AUTO` and makes APRS TX use the boot-message
-callsign. APRS Edit declares the mutable APRS TX asset block in its own asset
+The profile is a versioned 110-byte block. Its comment field holds up to 89 printable
+ASCII characters, of which the editor uses 64 (what fits on screen without scrolling).
+The callsign is not in it: the `CALLSIGN` line edits the radio's `MyCall`
+setting (also in the Radio menu), the one every app uses, through the API
+level 6 service `my_call_set`, which stages it: the loader writes it when the app
+exits, like the profile. APRS Edit declares the mutable APRS TX asset block in its own asset
 prefix. The resident loader validates and stages the update, then writes APRS
-TX's asset and CRC when APRS Edit exits. The application requires API level 3.
+TX's asset and CRC when APRS Edit exits. The application requires API level 6.
 
 ## Index
 
@@ -43,13 +45,14 @@ updated profile.
 - `CALLSIGN`: T9 uppercase entry, `*` toggles `ABC`/`123`, a long number key
   inserts its digit, `F` deletes, and `UP`/`DOWN` moves the cursor, wrapping
   between both ends of the text. The cursor stays on a multi-tap character
-  until it settles. Empty means `AUTO`.
+  until it settles. Up to 10 characters, saved to `MyCall` by MENU; `Set MyCall`
+  when empty. APRS sends only 1-6 letters or digits (the AX.25 limit).
 - `SSID`: number keys set 0-9; `UP`/`DOWN` covers the complete 0-15 range.
 - `LATITUDE` / `LONGITUDE`: number keys replace and advance, `UP`/`DOWN` moves the digit
   cursor, and `*` toggles N/S or E/W. Invalid coordinates cannot be validated.
 - `PATH`: `UP`/`DOWN` selects `DIRECT`, `WIDE1-1`, `WIDE1-1,WIDE2-1` or
   `ARISS` (the ISS digipeater, 145.825 MHz). APRS Edit 1.2 and APRS TX 1.7 share
-  the `APC7` profile marker: paired with an older APRS TX it shows
+  the `APC8` profile marker: paired with an older APRS TX it shows
   `TX/FW MISMATCH` / `UPDATE REQUIRED` instead of saving a path it would reject.
 - `SYMBOL`: `UP`/`DOWN` cycles through the 48 APRS table/code pairs with their
   20 × 20 pixel preview and table position; a number key jumps to symbol

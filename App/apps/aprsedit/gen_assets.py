@@ -30,7 +30,7 @@ UI = [
     ("T_MODE_UP", "ABC"),
     ("T_MODE_LO", "abc"),
     ("T_MODE_NUM", "123"),
-    ("T_AUTO", "AUTO"),
+    ("T_NOCALL", "Set MyCall"),           # MyCall empty, as everywhere
     ("T_INVALID", "Invalid value"),
     ("T_MISSING1", "TX/FW MISMATCH"),
     ("T_MISSING2", "UPDATE REQUIRED"),

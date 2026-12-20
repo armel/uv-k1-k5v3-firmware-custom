@@ -19,11 +19,10 @@
  * 1200 bauds) on the TX VFO at each press of PTT or MENU, and again at a fixed
  * interval when the beacon timer is on (key 3).
  *
- * The source is the profile callsign, or the boot-message callsign when the
- * profile leaves it empty, with an SSID;
+ * The source is the radio's MyCall callsign with the profile SSID;
  * destination, the path entries (WIDEs, ARISS), symbol and comment are AX.25-encoded in
- * gen_assets.py (assets). APRS Edit owns the callsign, position, SSID, path,
- * symbol and comment stored in the mutable profile asset. The frame is built at launch,
+ * gen_assets.py (assets). APRS Edit owns the position, SSID, path, symbol and
+ * comment stored in the mutable profile asset, and edits MyCall. The frame is built at launch,
  * FCS included.
  *
  * AFSK comes from the BK4829 tone generator, as the Beacon app keys MCW: the tone
@@ -125,8 +124,6 @@ static struct {
     uint32_t tPrev, tCyc, next;        /* SysTick cycle counter, next bit edge    */
     uint32_t due;                      /* ticks_ms of the next beacon frame       */
     uint8_t  pos[POS_DIGITS];          /* the position sent                       */
-    char     call[CALL_MAX];            /* empty profile call falls back to boot   */
-    uint8_t  callLen;
 } g;
 static char str[34];
 
@@ -260,18 +257,15 @@ static void applyLivePosition(void){
     g.hemi=(uint8_t)((p.lat_cas<0?1u:0u)|(p.lon_cas<0?2u:0u));
 }
 
-/* ---- the frame: dest, source (profile/boot callsign + SSID), path, UI, info, FCS ---- */
+/* ---- the frame: dest, source (MyCall + SSID), path, UI, info, FCS ---- */
 static void build(void){
     const app_api_t *A=g.A;
     uint8_t *f=g.frm;
     g.flen=0;
-    char call[12];
-    uint8_t n=g.callLen;
-    if(n) memcpy(call,g.call,n);
-    else {
-        A->boot_callsign(call,sizeof call);
-        while(call[n]) n++;
-    }
+    char call[APP_MY_CALL_MAX+1u];
+    uint8_t n=0;
+    A->my_call(call,sizeof call);                     /* the radio's MyCall         */
+    while(call[n]) n++;
     if(!n || n>CALL_MAX) return;                      /* flen stays 0: no TX        */
     for(uint8_t i=0;i<n;i++)
         if(!((call[i]>='A'&&call[i]<='Z')||(call[i]>='0'&&call[i]<='9'))) return;
@@ -526,26 +520,19 @@ static void handleKeys(void){
 
 static bool loadProfile(void){
     uint8_t p[APRS_PROFILE_COMMENT];
-    uint8_t call[1u+CALL_MAX];
     uint32_t magic;
     g.A->asset_read(F_PROFILE,p,sizeof(p));
     memcpy(&magic,p,sizeof(magic));
-    g.A->asset_read(F_PROFILE+APRS_PROFILE_CALL_LEN,call,sizeof(call));
     const uint8_t route=p[APRS_PROFILE_ROUTE];
     const uint8_t path=(uint8_t)(route>>4);
     if(magic!=APRS_PROFILE_MAGIC || p[APRS_PROFILE_COMMENT_LEN]>APRS_COMMENT_MAX ||
        path>PATH_MAX || p[APRS_PROFILE_SYMBOL]>=SYM_COUNT ||
-       p[APRS_PROFILE_HEMI]>3u || !posOk(p+APRS_PROFILE_POS) || call[0]>CALL_MAX) return false;
-    for(uint8_t i=0;i<call[0];i++)
-        if(!((call[i+1u]>='A'&&call[i+1u]<='Z')||
-             (call[i+1u]>='0'&&call[i+1u]<='9'))) return false;
+       p[APRS_PROFILE_HEMI]>3u || !posOk(p+APRS_PROFILE_POS)) return false;
     g.ssid=(uint8_t)(route&15u);
     g.path=path;
     g.sym=p[APRS_PROFILE_SYMBOL];
     g.hemi=p[APRS_PROFILE_HEMI];
     memcpy(g.pos,p+APRS_PROFILE_POS,POS_DIGITS);
-    g.callLen=call[0];
-    memcpy(g.call,call+1u,g.callLen);
     return true;
 }
 

@@ -85,7 +85,7 @@ int main(int argc, char **argv){
     api.audio_path = nopb; api.rx_freq = rxf; api.cfg_load = cfgl; api.cfg_save = cfgs;
     api.draw_battery = nop; api.battery_sample = nop; api.backlight_on = nop; api.backlight_update = nop;
     api.tx_state = txstate; api.tx_set_params = nop; api.tx_tone = txtone; api.tx_mute = txmute; api.tx_end = nop;
-    api.boot_callsign = call; api.ticks_ms = ticks; api.rand32 = rnd; api.asset_read = aread;
+    api.my_call = call; api.ticks_ms = ticks; api.rand32 = rnd; api.asset_read = aread;
     api.serial_read = s_read; api.serial_write = s_write; api.serial_ctl = s_ctl;
     app_main(&api);
     return 0;

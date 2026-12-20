@@ -15,13 +15,14 @@
  */
 
 /*
- * CW Mem Edit - companion editor for CW Mem's user block (cwmem_user.h):
- * the callsign and the custom messages of keys 7, 8 and 9. The block is read
- * and written through the configuration proxy (descriptor at asset offset
- * zero); the loader commits it after EXIT. Text entry follows APRS Edit:
- * multi-tap on 0 to 9, a long press types the digit, UP / DOWN move the
- * cursor, F erases. Opened from CW Mem (key 0), EXIT goes back to it with
- * the keyer settings it handed over.
+ * CW Mem Edit - companion editor for CW Mem's user block (cwmem_user.h),
+ * the custom messages of keys 7, 8 and 9, and for the radio's MyCall
+ * callsign that CW Mem sends. The block is read and written through the
+ * configuration proxy (descriptor at asset offset zero); the loader commits
+ * it after EXIT. MyCall is written when its edit is confirmed (my_call_set).
+ * Text entry follows APRS Edit: multi-tap on 0 to 9, a long press types the
+ * digit, UP / DOWN move the cursor, F erases. Opened from CW Mem (key 0),
+ * EXIT goes back to it with the keyer settings it handed over.
  */
 
 #include <stdbool.h>
@@ -42,7 +43,8 @@ enum { SCREEN_INDEX = 0, SCREEN_EDIT };
 static struct {
     const app_api_t *api;
     uint8_t *block, *backup;
-    char *text;                  /* the field being edited, inside block */
+    char *text;                  /* the field being edited, in block or call */
+    char call[APP_MY_CALL_MAX + 1u];   /* MyCall, NUL-padded */
     uint8_t item, screen, len, max, cursor;
     uint8_t pendingKey, pendingPos, cycle, heldKey;
     uint16_t pendingTicks, heldTicks;
@@ -62,13 +64,13 @@ static void copy(void *dst, const void *src, uint8_t n)
 
 static char *field(uint8_t item)
 {
-    return (char *)g.block + (item ? MEMU_MSG + (item - 1u) * MEMU_MSG_STRIDE
-                                   : MEMU_CALL);
+    return item ? (char *)g.block + MEMU_MSG + (item - 1u) * MEMU_MSG_STRIDE
+                : g.call;
 }
 
 static uint8_t fieldMax(uint8_t item)
 {
-    return item ? MEMU_MSG_STRIDE - 1u : MEMU_CALL_MAX;
+    return item ? MEMU_MSG_STRIDE - 1u : APP_MY_CALL_MAX;
 }
 
 static uint8_t fieldLen(uint8_t item)
@@ -135,33 +137,12 @@ static void editNumber(uint8_t key, bool longPress)
     g.pendingTicks = 0u;
 }
 
-/* The boot message's callsign (LINE 1), at most MEMU_CALL_MAX characters;
- * returns its length, 0 when LINE 1 holds none. */
-static uint8_t bootCall(char *out)
-{
-    char call[MEMU_CALL_MAX + 2u];
-    A->boot_callsign(call, sizeof(call));
-    uint8_t n = 0u;
-    while (n < MEMU_CALL_MAX && call[n]) {
-        out[n] = call[n];
-        n++;
-    }
-    out[n] = '\0';
-    return n;
-}
-
 static void openEditor(void)
 {
     copy(g.backup, g.block, MEMU_LEN);
     g.text = field(g.item);
     g.max = fieldMax(g.item);
     g.len = fieldLen(g.item);
-    /* An empty callsign starts from LINE 1, the one CW Mem sends. */
-    if (!g.item && !g.len) {
-        char call[MEMU_CALL_MAX + 1u];
-        g.len = bootCall(call);
-        copy(g.text, call, g.len);
-    }
     g.cursor = g.len;
     g.screen = SCREEN_EDIT;
     commitPending();
@@ -195,10 +176,17 @@ static void editKey(uint8_t key)
         commitPending();
         g.screen = SCREEN_INDEX;
         /* Each message confirmed is staged: kept across a switch-off, and
-         * an EXIT after none saves nothing. */
-        A->cfg_save(g.block, MEMU_LEN);
+         * an EXIT after none saves nothing. The callsign is the radio's
+         * MyCall, reread as stored: my_call_set drops what is not A-Z, 0-9
+         * or '/'. */
+        if (g.item)
+            A->cfg_save(g.block, MEMU_LEN);
+        else
+            A->my_call_set(g.call, g.len);
+        A->my_call(g.call, sizeof(g.call));
     } else if (key == APP_KEY_EXIT) {
         copy(g.block, g.backup, MEMU_LEN);
+        A->my_call(g.call, sizeof(g.call));
         g.screen = SCREEN_INDEX;
     }
 }
@@ -223,7 +211,7 @@ static void drawStatus(void)
     A->draw_battery();
 }
 
-/* "CALL F4WAT" / "7 UR RST 599": the label, then the text or LINE 1. */
+/* "CALL F4WAT" / "7 UR RST 599": the label, then the text. */
 static void drawItem(uint8_t item, uint8_t line, bool selected)
 {
     char s[TEXT_MAX + MEMU_MSG_STRIDE];
@@ -236,9 +224,7 @@ static void drawItem(uint8_t item, uint8_t line, bool selected)
         copy(out, field(item), n);
         out[n] = '\0';
     } else if (!item) {
-        /* No callsign of its own: CW Mem sends LINE 1's, if any. */
-        const uint8_t b = bootCall(out);
-        A->asset_read(b ? T_LINE1 : T_NOCALL, out + b, TEXT_MAX);
+        A->asset_read(T_NOCALL, out, TEXT_MAX);   /* MyCall unset */
     }
     /* The capsule starts 2 px left of x: x below 2 would wrap. */
     if (selected)
@@ -306,6 +292,7 @@ void app_main(const app_api_t *api)
     g.dirty = true;
     /* From CW Mem: its keyer settings, handed back unchanged on EXIT. */
     g.handoffLen = api->handoff_read(settings, sizeof(settings), 0);
+    api->my_call(g.call, sizeof(g.call));
     api->cfg_load(block, MEMU_LEN);
     copy(&magic, block, sizeof(magic));
     g.missing = magic != MEMU_MAGIC;

@@ -6,7 +6,7 @@ set -euo pipefail
 APP="$(basename "$PWD")"
 APP_NAME="CW Mem Edit"
 APP_VER="1.1"
-APP_API_MIN=3
+APP_API_MIN=6
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"
 

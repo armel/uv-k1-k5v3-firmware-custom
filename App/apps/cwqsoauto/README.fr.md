@@ -26,6 +26,18 @@ identique au binaire embarqué. Ce répertoire suit la convention actuelle du d�
 V7. Les anciens profils approuvés gardent leur code lors d’un import, sans
 migration automatique ; ceux sans noms restent éditables pour leurs contenus.
 
+## MyCall
+
+Contrairement aux autres applications CW et APRS, CW QSO Auto ne lit pas le
+réglage `MyCall` du poste (menu Radio, APRS Edit, CW Mem Edit) et n’affiche
+jamais `Set MyCall` : son indicatif est le texte des messages 01 et 02, saisi
+dans [editor.html](editor.html). Cette exclusion est volontaire, pour l’instant.
+L’overlay occupe 4084 de ses 4096 octets, BSS compris, et lire MyCall à
+l’exécution (un jeton `{CALL}` développé comme `{RST}`, plus le message
+`Set MyCall`) demanderait environ 25 à 40 octets de plus. Cela modifierait aussi
+le binaire que l’éditeur embarque et vérifie. L’adoption de MyCall est reportée
+à une version qui libérera cette place.
+
 ## Commandes
 
 | Touche | Écran principal |

@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "aprsrx", "test"))
 from ax25 import build, hdlc_bits, crc16, decode
 import model_rx as M
 
-CALL = "F4HWN"            # boot message
+CALL = "F4HWN"            # the radio's MyCall (API my_call)
 TXDELAY_FLAGS, TAIL_FLAGS = 40, 3
 LEAD_S = 0.050 + 1 / 1200 # tx_tone's 50 ms settle, then the first bit edge
 DEV_MARK = 3000.0         # Hz of deviation for the mark tone at the chosen level
@@ -52,10 +52,7 @@ def build_c(blob, D, call=CALL, pos=None, hemi=None, ssid=None, path=None, sym=N
     """aprstx_app.c build()"""
     rd = lambda name: blob[D[name]:D[name] + D[name + "_LEN"]]
     profile = rd("F_PROFILE")
-    assert int.from_bytes(profile[:4], "little") == 0x37435041
-    call_len = profile[110]
-    if call_len:
-        call = profile[111:111 + call_len].decode()
+    assert int.from_bytes(profile[:4], "little") == 0x38435041
     if not call or len(call) > 6 or not call.isalnum() or call != call.upper():
         return None
     route = profile[5]
@@ -134,12 +131,11 @@ def main():
     profile = blob[D["F_PROFILE"]:D["F_PROFILE"] + D["F_PROFILE_LEN"]]
     route = profile[5]
     default_ssid, default_path, default_sym = route & 15, route >> 4, profile[6]
-    good = (D["F_PROFILE"] == 0 and D["F_PROFILE_LEN"] == 117 and
-            int.from_bytes(profile[:4], "little") == 0x37435041 and
+    good = (D["F_PROFILE"] == 0 and D["F_PROFILE_LEN"] == 110 and
+            int.from_bytes(profile[:4], "little") == 0x38435041 and
             profile[4] == len("Portable, UV-K5/K1 F4HWN firmware (github.com/armel)") and
             list(profile[8:21]) == [4,8,5,0,9,0,0,0,2,1,6,2,5] and
-            profile[21:21 + profile[4]].decode() == "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)" and
-            profile[110:117] == b"\x00      ")
+            profile[21:21 + profile[4]].decode() == "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)")
     ok &= good
     print("mutable APRS profile:", good, "(%d/%d comment chars)" % (profile[4], D["COMMENT_MAX"]))
     f = build_c(blob, D)
@@ -169,13 +165,7 @@ def main():
           "(%d bits, %.0f ms + %.0f ms lead)" % (len(bc), len(bc) / 1.2, LEAD_S * 1000))
     for bad in ("", "F4HWN/P", "F4HWN73"):
         ok &= build_c(blob, D, bad) is None
-    print("bad boot callsigns refused:", True)
-    stored_blob = bytearray(blob)
-    stored_blob[D["F_PROFILE"] + 110:D["F_PROFILE"] + 117] = b"\x06F1TEST"
-    stored = build_c(stored_blob, D, call="IGNORED")
-    stored_ref = build("F1TEST-7", dst="APZK5", path=["WIDE1-1"], info=info)
-    ok &= stored == stored_ref
-    print("profile callsign overrides boot:", stored == stored_ref)
+    print("bad MyCall callsigns refused:", True)
 
     # position editor: another position, south/west, the frame and the config
     pos = [3, 3, 5, 2, 1, 3, 1, 5, 1, 1, 2, 5, 6]           # 33 52.13S 151 12.56W

@@ -1,4 +1,6 @@
-/* APRS Edit - companion editor for APRS TX's mutable beacon profile.
+/* APRS Edit - companion editor for APRS TX's mutable beacon profile, and for
+ * the radio's MyCall callsign (the Call line), staged by my_call_set when its
+ * edit is confirmed.
  *
  * The profile is edited in place: opening a field snapshots the whole block,
  * EXIT restores the snapshot and MENU keeps the edit. The index and the editor
@@ -49,13 +51,14 @@ static struct {
     const app_api_t *A;
     uint8_t *profile, *backup;   /* live block, snapshot taken when a field opens */
     char *custom;
-    char *text;                  /* callsign or comment inside the profile */
+    char *text;                  /* MyCall's buffer, or the profile's comment */
     uint8_t len, cursor, custom_len, custom_cursor;
     uint8_t mode, screen, item, preset, active_preset;
     uint8_t pending_key, pending_pos, cycle, held_key;
     uint16_t pending_ticks, held_ticks;
     bool pending, long_fired, dirty, running, missing, bad, return_to_tx;
 } g;
+static char call_buf[APP_MY_CALL_MAX + 1u];   /* MyCall, NUL-padded */
 
 void *memcpy(void *dst, const void *src, size_t n)
 {
@@ -99,13 +102,20 @@ static bool is_text(void)
     return g.item == ITEM_CALL || g.item == ITEM_COMMENT;
 }
 
-/* Point the text editor at the selected item's characters (the comment for
- * every item but the callsign) and load their length. */
+/* Point the text editor at the selected item's characters, MyCall (reread,
+ * so an unconfirmed edit is dropped) for the callsign, the profile's comment
+ * for every other item, and load their length. */
 static void select_text(void)
 {
-    const bool call = g.item == ITEM_CALL;
-    g.text = (char *)g.profile + (call ? APRS_PROFILE_CALL : APRS_PROFILE_COMMENT);
-    g.len = g.profile[call ? APRS_PROFILE_CALL_LEN : APRS_PROFILE_COMMENT_LEN];
+    if (g.item == ITEM_CALL) {
+        g.A->my_call(call_buf, APP_MY_CALL_MAX + 1u);
+        g.text = call_buf;
+        g.len = 0u;
+        while (g.text[g.len]) g.len++;
+    } else {
+        g.text = (char *)g.profile + APRS_PROFILE_COMMENT;
+        g.len = g.profile[APRS_PROFILE_COMMENT_LEN];
+    }
 }
 
 /* While a multi-tap character is pending the cursor stays on it. */
@@ -244,7 +254,7 @@ static void draw_field(const char *assets)
     const bool edit = g.screen != SCREEN_INDEX;
     draw_menu(assets);
     if (g.item == ITEM_CALL) {
-        if (!g.len) pane(assets + T_AUTO, 2u, false);
+        if (!g.len) pane(assets + T_NOCALL, 2u, false);
         else {
             memcpy(value, g.text, g.len); value[g.len] = '\0';
             draw_row(value, g.len, edit ? text_cursor() : NO_CURSOR);
@@ -315,11 +325,11 @@ static void commit_pending(void)
     g.pending = false; g.pending_key = APP_KEY_INVALID; g.cycle = 0u; g.pending_ticks = 0u;
 }
 
-/* The profile pads both texts with spaces and stores their length apart, so
- * the editor never writes a terminator. */
+/* Both texts keep their length apart, so the editor never writes a
+ * terminator. */
 static bool insert_char(char c)
 {
-    if (g.len >= (g.item == ITEM_CALL ? APRS_CALL_MAX : COMMENT_LIMIT)) return false;
+    if (g.len >= (g.item == ITEM_CALL ? APP_MY_CALL_MAX : COMMENT_LIMIT)) return false;
     for (uint8_t i = g.len; i > g.cursor; i--) g.text[i] = g.text[i - 1u];
     g.text[g.cursor++] = c; g.len++;
     return true;
@@ -379,9 +389,9 @@ static void commit_editor(void)
     commit_pending();
     g.bad = (g.item == ITEM_LAT || g.item == ITEM_LON) && !position_ok();
     if (g.bad) return;
-    if (is_text())
-        g.profile[g.item == ITEM_CALL ? APRS_PROFILE_CALL_LEN : APRS_PROFILE_COMMENT_LEN] = g.len;
-    g.screen = SCREEN_INDEX;
+    if (g.item == ITEM_CALL) g.A->my_call_set(g.text, g.len);
+    else if (is_text()) g.profile[APRS_PROFILE_COMMENT_LEN] = g.len;
+    g.screen = SCREEN_INDEX;   /* the index rereads MyCall as staged */
     /* Each field confirmed is staged: kept across a switch-off, and an EXIT
      * after none saves nothing. */
     g.A->cfg_save(g.profile, APRS_PROFILE_LEN);
@@ -494,14 +504,9 @@ void app_main(const app_api_t *api)
     memcpy(&magic, block, sizeof(magic));
     g.missing = magic != APRS_PROFILE_MAGIC ||
                 block[APRS_PROFILE_COMMENT_LEN] > APRS_COMMENT_MAX ||
-                block[APRS_PROFILE_CALL_LEN] > APRS_CALL_MAX ||
                 (block[APRS_PROFILE_ROUTE] >> 4) > PATH_MAX ||
                 block[APRS_PROFILE_SYMBOL] >= SYM_COUNT ||
                 block[APRS_PROFILE_HEMI] > 3u || !position_ok();
-    for (uint8_t i = 0u; !g.missing && i < block[APRS_PROFILE_CALL_LEN]; i++) {
-        const uint8_t c = block[APRS_PROFILE_CALL + i];
-        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) g.missing = true;
-    }
     api->backlight_on();
     while (g.running) {
         if (g.dirty) { g.dirty = false; draw(); }
