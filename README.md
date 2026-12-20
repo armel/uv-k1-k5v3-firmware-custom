@@ -66,16 +66,18 @@ for everyday use and is the base inherited by the specialized editions. It inclu
 - broadcast FM radio and VOX,
 - [UV Studio](https://armel.github.io/uvstudio/) with integrated K5Viewer screen mirroring, screenshots and remote keyboard control,
 - advanced RX audio profiles and Audio Scope,
-- automatic RX/TX activity logging with RF Log,
+- RX/TX activity logging (`RfLog`), shown by the RF Log app,
 - Full Watch across VFO A, VFO B and up to two priority channels,
 - Multiboot with one protected Main backup and four user firmware slots,
+- full external-Flash backup, restore and factory reset with UV Studio (the
+  calibration sector is never erased or written),
 - independent Multiconfig banks, switchable at runtime through `SetCfg` and
   copied onto one another through `CpyCfg`.
 
 Fusion also includes the overlay-apps platform: applications are loaded from
 external Flash and run in a 4 KiB RAM overlay. The additional presets are:
 
-- **Service**, which adds AirCopy, BEAM and external-Flash service operations.
+- **Service**, which adds AirCopy (with the cable Flash clone) and BEAM.
 - **Custom**, a manually configured build based directly on the hidden technical default.
 
 ### Multiboot and Multiconfig

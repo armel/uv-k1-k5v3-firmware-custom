@@ -158,7 +158,7 @@
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_INFO": true,
-                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": false,
+                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
                 "ENABLE_FEAT_F4HWN_FW_ASSETS": true,
                 "ENABLE_FEAT_F4HWN_SET_FNT": true,
                 "ENABLE_SWD": true,
