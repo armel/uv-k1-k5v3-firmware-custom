@@ -274,8 +274,8 @@ static uint16_t RXTX_LOG_NextSlot(uint16_t slot)
 {
     return (uint16_t)(slot + 1u) >= RXTX_LOG_SLOT_COUNT ? 0 : (uint16_t)(slot + 1u);
 }
-#endif
 
+// The log is empty after RXTX_LOG_Clear (the RF Log app only).
 static void RXTX_LOG_ResetLogCounters(void)
 {
     gLogHasTraffic       = false;
@@ -284,6 +284,7 @@ static void RXTX_LOG_ResetLogCounters(void)
     gNextTrafficSequence = 0;
     gNextFlashAddress    = RXTX_LOG_FLASH_BASE;
 }
+#endif
 
 static bool RXTX_LOG_SlotIsBlank(uint32_t address)
 {
