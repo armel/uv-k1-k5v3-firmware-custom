@@ -64,7 +64,7 @@
 #define AIRCOPY_FLASH_SECTORS        512u                        // 2 MiB / 4 KiB
 #endif
 #define AIRCOPY_BANK_BLOCKS          68u
-#define AIRCOPY_SETTINGS_BLOCKS      12u
+#define AIRCOPY_SETTINGS_BLOCKS      13u   // see AIRCOPY_GetBlockOffset()
 #define AIRCOPY_ALL_BLOCKS           (AIRCOPY_NUM_BANKS * AIRCOPY_BANK_BLOCKS + AIRCOPY_SETTINGS_BLOCKS)
 #define AIRCOPY_BAR_WIDTH            120      // Visible width of the progress gauge
 
