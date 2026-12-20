@@ -11,6 +11,11 @@
  * Every frame goes to the APRS log in the external flash; the APRS RX overlay
  * app shows it (aprs_ctl, API levels 5 and 6) and runs this demodulator while it is
  * open: one demodulator, one store.
+ *
+ * With overlay apps, a compact scheduler ported from the UV-K10 Pro also flags
+ * direct messages, queues their ACK (AprsAk) and keeps the paged APRS app's
+ * beacon interval (AprsBn); the APRS app, loaded silently, builds and sends
+ * each frame.
  */
 #include "app/aprs.h"
 
@@ -29,6 +34,12 @@
 #include "functions.h"
 #include "misc.h"
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#include "driver/backlight.h"
+#include "driver/gpio.h"
+#include "app/chFrScanner.h"
+#include "app/scanner.h"
+#include "helper/battery.h"
+#include "radio.h"
 #include "apps/app_api.h"
 #include "apps/app_overlay.h"
 #include "apps/aprs_profile.h"
@@ -186,8 +197,25 @@ static volatile bool     s_rebias;     /* PA4 DAC bias must be re-asserted after
 static uint16_t s_rx;                  /* frames logged since power-on */
 static uint16_t s_seen;                /* s_rx at APRS RX's last poll: the frames
                                           after it are unread (status bar) */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+static uint16_t s_message_rx;           /* sequence of the newest direct message */
+static uint8_t  s_message_ack;          /* its ackNN ID, or 0 for the newest frame */
+static bool     s_message_unread;       /* it has not been opened in APRS RX */
+#endif
 static uint16_t s_last_n, s_last_fcs;
 static uint32_t s_last_ms;
+
+static uint8_t s_options;               /* APRS_OPT_* (settings.h) */
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+static void rx_message(const uint8_t *buf, uint16_t n, uint16_t fcs);
+static void tx_init(void);
+static void tx_beacon_rearm(void);
+static void tx_ack_cancel(void);
+static uint8_t tx_app_slot(void);
+static void tx_beacon_tick(void);
+static void tx_poll(void);
+#endif
 
 static inline void aprs_push(uint16_t v)
 {
@@ -379,99 +407,6 @@ static bool isUI(const uint8_t *f, uint16_t n)
     return (f[e] & 1u) && e + 2u < end && f[e + 1] == 0x03u && f[e + 2] == 0xF0u;
 }
 
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-static uint8_t s_message_ack;          /* ackNN of the newest frame, 0 if it is not
-                                          an ACK to this station (APP_APRS_ACK_ID) */
-static uint8_t s_tx_slot, s_tx_revision;   /* APRS TX's slot, at that slot revision */
-static bool    s_tx_known;
-
-/* The slot of APRS TX, whose profile holds this station's callsign; 0xFF when
- * it is not installed. Looked up again after every install or removal. */
-static uint8_t aprs_tx_slot(void)
-{
-    const uint8_t revision = APP_SlotRevision();
-    if (s_tx_known && s_tx_revision == revision)
-        return s_tx_slot;
-    s_tx_known = true;
-    s_tx_revision = revision;
-    s_tx_slot = 0xFFu;
-    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
-        app_header_t h;
-        if (APP_ValidateSlot(slot, &h) == APP_OK &&
-            !memcmp(h.name, APRS_TX_APP_NAME, sizeof(APRS_TX_APP_NAME)) &&
-            h.asset_size >= APRS_PROFILE_LEN) {
-            s_tx_slot = slot;
-            break;
-        }
-    }
-    return s_tx_slot;
-}
-
-/* The addressee of a message to this station, as a message field pads it to
- * 9 characters ("F4HWN-7  "): the MyCall callsign (with a value an app
- * staged) and the SSID of the profile APRS TX sends with (aprs_profile.h, at
- * offset 0 of its assets). The UV-K10 Pro looks it up the same way. */
-static bool own_addressee(char out[9])
-{
-    uint8_t n = 0, ssid = 0;
-    const uint8_t slot = aprs_tx_slot();
-    if (slot < APP_SLOT_COUNT) {
-        /* The SSID is the APRS profile's; the callsign is MyCall. */
-        uint8_t prefix[APRS_PROFILE_ROUTE + 1u];
-        uint32_t magic;
-        PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET,
-                           prefix, sizeof(prefix));
-        memcpy(&magic, prefix, sizeof(magic));
-        if (magic == APRS_PROFILE_MAGIC)
-            ssid = prefix[APRS_PROFILE_ROUTE] & 15u;
-    }
-    char call[SETTINGS_MY_CALL_LEN + 1u];
-    APP_MyCall(call, sizeof(call));
-    for (; call[n]; n++) {
-        /* An AX.25 source: six characters, no '/' (see APRS_CALL_MAX). */
-        if (n >= APRS_CALL_MAX || call[n] == '/')
-            return false;
-        out[n] = call[n];
-    }
-    if (!n)
-        return false;
-    if (ssid) {
-        out[n++] = '-';
-        if (ssid >= 10u) {
-            out[n++] = '1';
-            ssid -= 10u;
-        }
-        out[n++] = (char)('0' + ssid);
-    }
-    while (n < 9u) out[n++] = ' ';
-    return true;
-}
-
-/* APP_APRS_ACK_ID: NN when this frame is an APRS message to this station
- * whose text is "ackNN" (the ACK of a message it sent), else 0. The text is
- * checked first: the callsign lookup reads the flash. Out of line, so that
- * its stack is taken only for such a frame. */
-__attribute__((noinline))
-static void rx_ack(const uint8_t *buf, uint16_t n)
-{
-    s_message_ack = 0u;
-    const uint16_t end = (uint16_t)(n - 2u);
-    uint16_t address = 13u;
-    while (!(buf[address] & 1u) && address + 7u < end) address += 7u;
-    const uint16_t info = (uint16_t)(address + 3u);
-    if (info + 16u > end || buf[info] != ':' || buf[info + 10u] != ':' ||
-        buf[info + 11u] != 'a' || buf[info + 12u] != 'c' || buf[info + 13u] != 'k')
-        return;
-    const uint8_t tens  = (uint8_t)(buf[info + 14u] - '0');
-    const uint8_t units = (uint8_t)(buf[info + 15u] - '0');
-    char own[9];
-    if (tens >= 10u || units >= 10u ||
-        !own_addressee(own) || memcmp(buf + info + 1u, own, sizeof(own)) != 0)
-        return;
-    s_message_ack = (uint8_t)(tens * 10u + units);
-}
-#endif
-
 /* A good frame from a slicer: logged unless another slicer just gave it (the
  * same length and FCS within DUP_MS). */
 static void accept(const sl_t *m)
@@ -482,7 +417,8 @@ static void accept(const sl_t *m)
     if (!(s_rx && n == s_last_n && fcs == s_last_fcs && t - s_last_ms < DUP_MS)) {
         log_append(m->buf, n, BK4819_GetRSSI_dBm());   /* while the carrier is still up */
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-        rx_ack(m->buf, n);
+        s_message_ack = 0u;             /* rx_message sets it for a direct ACK */
+        rx_message(m->buf, n, fcs);     /* direct-message alert + optional ACK */
 #endif
         s_last_n   = n;
         s_last_fcs = fcs;
@@ -665,45 +601,95 @@ void APRS_Suspend(void)
 {
     s_held = true;
     APRS_RxStop();
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    /* Look the APRS slot up here if it changed, not under the app's stack when
+     * a direct message comes in: no slot changes while an app runs. */
+    (void)tx_app_slot();
+#endif
 }
 
 /* The app returned: the main loop re-arms RX if AprsRx is on. RX the APRS RX
  * app started ends with it otherwise. */
-void APRS_Resume(void)
+void APRS_Resume(bool rearm_beacon)
 {
     s_held = false;
     if (!gAprsAutoListen)
         APRS_RxStop();
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    if (rearm_beacon)
+        tx_beacon_rearm();                /* its timer/config may have changed */
+#else
+    (void)rearm_beacon;
+#endif
     gUpdateStatus = true;                   /* APRS RX may have read the unread frames */
 }
 
-/* Saved setting: 2 bytes at APRS_SETTING_ADDR = on/off, format marker. Off when
- * the marker is missing: listening keeps the radio out of power save. Then
- * find the newest frames in the log. */
-/* The setting lives in the settings sector of the active config bank: read at
- * boot, and again when a config bank is applied without a reboot (SetCfg). */
+/* Saved options (SETTINGS_FetchAprsOptions, APRS_SETTING_ADDR): all off
+ * when the marker is missing, as listening keeps the radio out of power
+ * save. The options live in the settings sector of the active
+ * config bank: read at boot, and again when a config bank is applied without
+ * a reboot (SetCfg). */
 void APRS_LoadSetting(void)
 {
-    uint8_t rec[2];
-    PY25Q16_ReadBuffer(APRS_SETTING_ADDR, rec, sizeof(rec));
-    gAprsAutoListen = rec[1] == APRS_SETTING_MAGIC && rec[0] != 0u;
+    s_options = SETTINGS_FetchAprsOptions();
+    gAprsAutoListen = (s_options & APRS_OPT_LISTEN) != 0u;
     if (!gAprsAutoListen)
         APRS_RxStop();    /* ON starts from the main loop (APRS_BgPoll) */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    if (!(s_options & APRS_OPT_ACK))
+        tx_ack_cancel();
+    tx_beacon_rearm();
+#endif
 }
 
+/* Then find the newest frames in the log. */
 void APRS_Init(void)
 {
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    tx_init();
+#endif
     APRS_LoadSetting();
     log_open();
 }
 
+static void aprs_set_option(uint8_t option, bool on)
+{
+    const uint8_t next = on ? (uint8_t)(s_options | option)
+                            : (uint8_t)(s_options & (uint8_t)~option);
+    if (next == s_options)
+        return;
+    s_options = next;
+    SETTINGS_SaveAprsOptions(next);
+}
+
 void APRS_SetAutoListen(bool on)
 {
-    const uint8_t rec[2] = { on ? 1u : 0u, APRS_SETTING_MAGIC };
-    PY25Q16_WriteBuffer(APRS_SETTING_ADDR, rec, sizeof(rec), false);
+    aprs_set_option(APRS_OPT_LISTEN, on);
     gAprsAutoListen = on;
     if (!on)
         APRS_RxStop();    /* ON starts from the main loop (APRS_BgPoll) */
+}
+
+bool APRS_GetAutoAck(void) { return (s_options & APRS_OPT_ACK) != 0u; }
+void APRS_SetAutoAck(bool on)
+{
+    aprs_set_option(APRS_OPT_ACK, on);
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    if (!on) tx_ack_cancel();
+#endif
+}
+
+bool APRS_GetBackgroundBeacon(void)
+{
+    return (s_options & APRS_OPT_BEACON) != 0u;
+}
+
+void APRS_SetBackgroundBeacon(bool on)
+{
+    aprs_set_option(APRS_OPT_BEACON, on);
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    tx_beacon_rearm();
+#endif
 }
 
 /* ADC arbitration with the firmware's battery read (ADC1 channel 8, ~every
@@ -740,25 +726,33 @@ void APRS_AdcResume(void)
 /* Drain the sample ring and run the demodulator. Call once per main loop. */
 void APRS_BgPoll(void)
 {
-    if (s_held || aprs_busy_elsewhere())    /* never grab PA4/DAC under an app, TX or a voice prompt */
+    if (s_held)                             /* never grab PA4/DAC under an app */
         return;
 
-    if (!gAprsRxActive) {
-        if (!gAprsAutoListen)               /* setting off: stay off */
-            return;
-        APRS_RxStart();                     /* listen on the current VFO without a key press */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    tx_beacon_tick();
+#endif
+    if (!aprs_busy_elsewhere()) {           /* nor under TX or a voice prompt */
+        if (!gAprsRxActive && gAprsAutoListen)
+            APRS_RxStart();                 /* listen on the current VFO without a key press */
+        if (gAprsRxActive) {
+            const uint16_t rx = s_rx;
+            aprs_drain();
+            if (s_rx != rx)
+                gUpdateStatus = true;       /* unread count / direct-message badge */
+        }
     }
-    const uint16_t rx = s_rx;
-    aprs_drain();
-    if (s_rx != rx)
-        gUpdateStatus = true;               /* the unread count in the status bar */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    tx_poll();
+#endif
 }
 
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 /* A slicer is busy inside a preamble (two back-to-back flags, then 3 bytes) or
  * a frame whose first bytes look like a callsign: noise is busy ~4 % of the time. */
-static bool aprs_busy(void)
+bool APRS_IsBusy(void)
 {
+    if (!gAprsRxActive)
+        return false;
     for (uint8_t k = 0; k < NSL; k++) {
         const sl_t *m = &s_ram.sl[k];
         if ((m->pre && m->bits < PRE_BITS) || (m->inframe && m->n && m->hdr))
@@ -766,6 +760,351 @@ static bool aprs_busy(void)
     }
     return false;
 }
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+/* ================= compact resident APRS scheduler ========================
+ * Detection, one ACK descriptor, channel access and beacon timing stay in the
+ * MCU. The paged APRS app is loaded silently for frame construction and AFSK
+ * keying, so its codec and modem are not duplicated in internal flash. */
+#define TX_CLEAR_MS        300u
+#define TX_SLOT_MS         100u
+#define TX_RETRY_MS        5000u
+#define TX_CONFIG_POLL_MS  5000u
+#define TX_ACK_REPEAT_MS   30000u
+#define TX_ACK_EXPIRE_MS   30000u
+#define TX_PERSIST         63u       /* one chance in four per clear slot */
+
+static struct {
+    uint32_t beacon_due, config_due, channel_due, ack_expires, last_ack_ms;
+    uint16_t interval_s, last_ack_fcs, ack_fcs;
+    uint8_t  app_slot, app_revision;
+    uint8_t  ack_source[7], ack_id[5];
+    uint8_t  ack_id_len, worker_kind;
+    bool     beacon_armed, beacon_pending, ack_pending;
+    bool     worker_taken, worker_sent, power_save_wake;
+} s_tx;
+
+_Static_assert(sizeof(s_tx) <= 48u,
+               "resident APRS scheduler state exceeded its normal-BSS budget");
+
+static void tx_ack_cancel(void)
+{
+    s_tx.ack_pending = false;
+    s_tx.ack_id_len = 0u;
+}
+
+/* A due job may wake only the radio out of power-save. Keep the LCD/backlight
+ * state untouched, then put the BK4819 back to sleep after the attempt. User
+ * input reloads gBatterySaveCountdown_10ms and thereby cancels our ownership,
+ * so we never put the radio back to sleep underneath the operator. */
+static void tx_power_save_restore(void)
+{
+    if (!s_tx.power_save_wake)
+        return;
+    s_tx.power_save_wake = false;
+    if (gCurrentFunction == FUNCTION_FOREGROUND)
+        FUNCTION_Select(FUNCTION_POWER_SAVE);
+}
+
+/* Slot of the installed APRS app, large enough for the station store; 0xFF if
+ * none. The headers are read again only after a slot changed. Cached slot
+ * number only: profile bytes are always read live, so APRS Edit takes effect
+ * when it returns without a resident profile cache. Not inlined: the header
+ * stays off the already nested direct-message stack. */
+__attribute__((noinline))
+static uint8_t tx_app_slot(void)
+{
+    const uint8_t revision = APP_SlotRevision();
+    if (s_tx.app_revision == revision)
+        return s_tx.app_slot;
+
+    s_tx.app_revision = revision;
+    s_tx.app_slot = 0xFFu;
+    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
+        app_header_t h;
+        if (APP_ValidateSlot(slot, &h) == APP_OK &&
+            !memcmp(h.name, APRS_APP_NAME, sizeof(APRS_APP_NAME)) &&
+            h.asset_size >= APRS_STORE_ASSET_OFFSET + APRS_STORE_LEN) {
+            s_tx.app_slot = slot;
+            break;
+        }
+    }
+    return s_tx.app_slot;
+}
+
+static bool tx_permitted(void)
+{
+    if (gPttIsPressed || GPIO_IsPttPressed() ||
+        gCurrentFunction != FUNCTION_FOREGROUND ||
+        SerialConfigInProgress() || SCANNER_IsScanning() || gScanStateDir != SCAN_OFF)
+        return false;
+    if (TX_freq_check(gTxVfo->pTX->Frequency) != 0 && gTxVfo->TX_LOCK)
+        return false;
+    if (gBatteryDisplayLevel == 0u || gBatteryDisplayLevel > 6u)
+        return false;
+    if (gTxVfo->Modulation != MODULATION_FM)
+        return false;
+    return true;
+}
+
+static bool tx_store_config(uint8_t cfg[APRS_TX_CFG_LEN])
+{
+    const uint8_t slot = tx_app_slot();
+    if (slot >= APP_SLOT_COUNT)
+        return false;
+    const uint32_t store = APP_SLOT_BASE(slot) + APP_ASSET_OFFSET +
+                           APRS_STORE_ASSET_OFFSET;
+    uint32_t magic;
+    PY25Q16_ReadBuffer(store, &magic, sizeof(magic));
+    if (magic != APRS_PROFILE_MAGIC)
+        return false;
+    PY25Q16_ReadBuffer(store + APRS_STORE_CONFIG, cfg, APRS_TX_CFG_LEN);
+    return cfg[0] == APRS_TX_CFG_MAGIC;
+}
+
+static bool tx_channel_busy(void)
+{
+    return FUNCTION_IsRx() || APRS_IsBusy();
+}
+
+static void tx_poll(void)
+{
+    const uint32_t now = aprs_ms();
+    if (s_tx.ack_pending && (int32_t)(now - s_tx.ack_expires) >= 0)
+        tx_ack_cancel();
+    const bool ack = s_tx.ack_pending;
+    if (!ack && !s_tx.beacon_pending) {
+        tx_power_save_restore();
+        return;
+    }
+
+    /* Battery-save/SetOff leave the CPU scheduler alive but put the BK4819 in
+     * FUNCTION_POWER_SAVE. Wake it just long enough to observe a clear channel
+     * and run the worker; unlike a key press this does not wake the display.
+     * After a refusal, stay asleep until the retry is due: waking at once would
+     * toggle the radio in every main pass and never open its receive window. */
+    if (gCurrentFunction == FUNCTION_POWER_SAVE) {
+        if ((int32_t)(now - s_tx.channel_due) < 0)
+            return;
+        s_tx.power_save_wake = true;
+        FUNCTION_Select(FUNCTION_FOREGROUND);
+        /* FUNCTION_Select(FOREGROUND) deliberately preserves the expired
+         * battery-save timer. Keep zero as our wake-ownership marker; a key,
+         * PTT or real RX reloads it through the ordinary firmware paths. */
+        gBatterySaveCountdown_10ms = 0u;
+        gSchedulePowerSave = false;
+        s_tx.channel_due = now + TX_CLEAR_MS;
+        return;
+    }
+    if (s_tx.power_save_wake &&
+        (gBatterySaveCountdown_10ms || gPttIsPressed || GPIO_IsPttPressed()))
+        s_tx.power_save_wake = false;       /* the operator owns this wake now */
+    if (s_tx.power_save_wake && FUNCTION_IsRx()) {
+        s_tx.channel_due = now + TX_CLEAR_MS;
+        return;                             /* receive first, transmit after clear */
+    }
+
+    if (!tx_permitted()) {
+        tx_power_save_restore();
+        s_tx.channel_due = now + TX_RETRY_MS;
+        return;
+    }
+    if (tx_channel_busy()) {
+        s_tx.channel_due = now + TX_CLEAR_MS;
+        return;
+    }
+    if ((int32_t)(now - s_tx.channel_due) < 0)
+        return;
+    if (((BK4819_ReadRegister(BK4819_REG_67) ^ (uint16_t)now) & 0xFFu) > TX_PERSIST) {
+        s_tx.channel_due = now + TX_SLOT_MS;
+        return;
+    }
+
+    /* The loader refuses an empty slot, and a visible-only build, which would
+     * open its UI and wait instead of returning after one frame: nothing was
+     * sent then, and the job is retried like any other refusal. */
+    s_tx.worker_kind = ack ? APP_APRS_TX_JOB_ACK : APP_APRS_TX_JOB_BEACON;
+    s_tx.worker_taken = false;
+    s_tx.worker_sent = false;
+    const uint8_t rc = APP_RunSilentService(tx_app_slot());
+    const bool sent = rc == APP_OK && s_tx.worker_taken && s_tx.worker_sent;
+    s_tx.worker_kind = 0u;
+    tx_power_save_restore();
+    if (!sent) {
+        /* CRC/profile/radio refusal: retain the job. ACK expiry and the normal
+         * beacon cadence bound retries; never relaunch in every main pass. */
+        s_tx.channel_due = aprs_ms() + TX_RETRY_MS;
+        return;
+    }
+    if (ack) {
+        s_tx.ack_pending = false;
+        s_tx.last_ack_fcs = s_tx.ack_fcs;
+        s_tx.last_ack_ms = now;
+    } else {
+        s_tx.beacon_pending = false;
+    }
+    s_tx.channel_due = aprs_ms() + TX_CLEAR_MS;
+}
+
+static uint16_t tx_beacon_interval(void)
+{
+    static const uint8_t minutes[APRS_TX_INTERVAL_COUNT] = { 0u, 1u, 5u, 15u, 30u, 60u };
+    uint8_t cfg[APRS_TX_CFG_LEN];
+    if (!tx_store_config(cfg))
+        return 0u;
+    const uint8_t index = cfg[APRS_TX_CFG_INTERVAL];
+    if (index >= APRS_TX_INTERVAL_COUNT)
+        return 0u;
+    return (uint16_t)minutes[index] * 60u;
+}
+
+static void tx_beacon_rearm(void)
+{
+    s_tx.beacon_armed = false;
+    s_tx.beacon_pending = false;
+    s_tx.config_due = aprs_ms();          /* read the interval at the next tick */
+}
+
+void APRS_AppSlotsChanged(void)
+{
+    /* Stay invalid even if the 8-bit slot revision wrapped back to the value
+     * cached before a batch update. */
+    s_tx.app_revision = (uint8_t)~APP_SlotRevision();
+}
+
+static void tx_init(void)
+{
+    APRS_AppSlotsChanged();                  /* no slot looked up yet */
+    tx_beacon_rearm();
+}
+
+static void tx_beacon_tick(void)
+{
+    if (!(s_options & APRS_OPT_BEACON)) {
+        tx_beacon_rearm();
+        return;
+    }
+
+    const uint32_t now = aprs_ms();
+    /* Also the pace without an interval or without APRS installed: each read
+     * costs flash accesses, up to one header per slot. */
+    if ((int32_t)(now - s_tx.config_due) >= 0) {
+        const uint16_t interval = tx_beacon_interval();
+        s_tx.config_due = now + TX_CONFIG_POLL_MS;
+        if (!interval) {
+            s_tx.interval_s = 0u;
+            s_tx.beacon_armed = false;
+            s_tx.beacon_pending = false;
+            return;
+        }
+        if (!s_tx.beacon_armed || interval != s_tx.interval_s) {
+            s_tx.interval_s = interval;
+            s_tx.beacon_due = now + (uint32_t)interval * 1000u;
+            s_tx.beacon_pending = false;
+        }
+        s_tx.beacon_armed = true;
+    }
+    if (s_tx.beacon_armed && (int32_t)(now - s_tx.beacon_due) >= 0) {
+        s_tx.beacon_due = now + (uint32_t)s_tx.interval_s * 1000u;
+        s_tx.beacon_pending = true;
+        if ((int32_t)(s_tx.channel_due - now) < 0)
+            s_tx.channel_due = now + TX_CLEAR_MS;
+    }
+}
+
+static bool tx_own_addressee(char out[9])
+{
+    uint8_t n = 0, ssid = 0;
+    const uint8_t slot = tx_app_slot();
+    if (slot < APP_SLOT_COUNT) {
+        /* The SSID is the APRS profile's; the callsign is MyCall. */
+        uint8_t prefix[APRS_PROFILE_ROUTE + 1u];
+        uint32_t magic;
+        PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET +
+                           APRS_STORE_ASSET_OFFSET, prefix, sizeof(prefix));
+        memcpy(&magic, prefix, sizeof(magic));
+        if (magic == APRS_PROFILE_MAGIC)
+            ssid = prefix[APRS_PROFILE_ROUTE] & 15u;
+    }
+    char call[SETTINGS_MY_CALL_LEN + 1u];
+    APP_MyCall(call, sizeof(call));   /* with a MyCall an app staged */
+    for (; call[n]; n++) {
+        /* An AX.25 source: six characters, no '/' (see APRS_CALL_MAX). */
+        if (n >= APRS_CALL_MAX || call[n] == '/')
+            return false;
+        out[n] = call[n];
+    }
+    if (!n)
+        return false;
+    if (ssid) {
+        out[n++] = '-';
+        if (ssid >= 10u) {
+            out[n++] = '1';
+            ssid -= 10u;
+        }
+        out[n++] = (char)('0' + ssid);
+    }
+    while (n < 9u) out[n++] = ' ';
+    return true;
+}
+
+/* A direct APRS message for MyCall and the profile SSID. The body already lives
+ * in the flash log: RAM keeps only a counter and, for auto-ACK, source + id. */
+static void rx_message(const uint8_t *buf, uint16_t n, uint16_t fcs)
+{
+    uint16_t end = (uint16_t)(n - 2u), address = 13u;
+    while (!(buf[address] & 1u) && address + 7u < end) address += 7u;
+    const uint16_t info = (uint16_t)(address + 3u);
+    if (info + 11u > end || buf[info] != ':' || buf[info + 10u] != ':')
+        return;
+
+    char own[9];
+    if (!tx_own_addressee(own) || memcmp(buf + info + 1u, own, sizeof(own)) != 0)
+        return;
+
+    /* The paged Messages leaf needs only this result, not a second copy and
+     * parser for the complete flash-log frame. Keep 0 for malformed IDs. */
+    if (info + 16u <= end && buf[info + 11u] == 'a' &&
+        buf[info + 12u] == 'c' && buf[info + 13u] == 'k') {
+        const uint8_t tens = (uint8_t)(buf[info + 14u] - '0');
+        const uint8_t units = (uint8_t)(buf[info + 15u] - '0');
+        if (tens < 10u && units < 10u)
+            s_message_ack = (uint8_t)(tens * 10u + units);
+    }
+    s_message_rx = (uint16_t)(s_rx + 1u); /* accept() increments s_rx just after us */
+    s_message_unread = true;
+    BACKLIGHT_TurnOn();
+    gUpdateStatus = true;
+
+    if (!(s_options & APRS_OPT_ACK) || s_tx.ack_pending ||
+        (s_tx.last_ack_ms && fcs == s_tx.last_ack_fcs &&
+         aprs_ms() - s_tx.last_ack_ms < TX_ACK_REPEAT_MS))
+        return;
+
+    /* APRS message id: 1..5 printable characters after the last '{'. */
+    const uint8_t *id = NULL;
+    for (uint16_t i = (uint16_t)(info + 11u); i < end; i++)
+        if (buf[i] == '{') id = buf + i + 1u;
+    if (!id || id >= buf + end)
+        return;
+    uint8_t id_len = 0;
+    while (id + id_len < buf + end && id_len < sizeof(s_tx.ack_id)) {
+        const uint8_t c = id[id_len];
+        if (c < '!' || c > '~' || c == '}') break;
+        s_tx.ack_id[id_len++] = c;
+    }
+    if (!id_len)
+        return;
+
+    memcpy(s_tx.ack_source, buf + 7u, sizeof(s_tx.ack_source));
+    s_tx.ack_id_len = id_len;
+    s_tx.ack_fcs = fcs;
+    s_tx.ack_pending = true;
+    const uint32_t now = aprs_ms();
+    s_tx.ack_expires = now + TX_ACK_EXPIRE_MS;
+    s_tx.channel_due = now + TX_CLEAR_MS;
+}
+
 
 /* Frame `back` of the log (0 the newest) into *out; its length, or
  * APP_APRS_ERROR (out->len 0) past the oldest. */
@@ -797,10 +1136,8 @@ static int32_t log_read(uint32_t back, app_aprs_frame_t *out)
     return (int32_t)n;
 }
 
-/* The aprs_ctl service (API levels 5 and 6, APP_APRS_* in app_api.h). The
- * UV-K10 Pro's own, but for the one-shot beacon and ACK jobs: this firmware
- * never asks for one, so TX_JOB and TX_DONE answer APP_APRS_ERROR and
- * TX_GUARD 0, as the UV-K10 Pro does outside a job. */
+/* The aprs_ctl service (API levels 5 and 6, APP_APRS_* in app_api.h), as on
+ * the UV-K10 Pro, one-shot beacon and ACK jobs included. */
 int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
 {
     switch (op) {
@@ -816,11 +1153,16 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
             aprs_rx_start();
             aprs_drain();
         }
-        if (!(arg & APP_APRS_POLL_PRESERVE_UNREAD))
+        /* A pending ACK cannot load APRS over the APRS RX code currently
+         * executing in the shared overlay. It remains queued and the resident
+         * background poll sends it after this app returns. */
+        if (!(arg & APP_APRS_POLL_PRESERVE_UNREAD)) {
             s_seen = s_rx;                  /* APRS RX shows them: none unread */
+            s_message_unread = false;
+        }
         return s_rx;
     case APP_APRS_BUSY:
-        return gAprsRxActive && aprs_busy();
+        return APRS_IsBusy();
     case APP_APRS_COUNT:
         return (int32_t)s_log.count + s_log.count_old;
     case APP_APRS_READ:
@@ -831,15 +1173,35 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
         s_log.cur = 0;
         s_log.count = s_log.count_old = 0;
         s_message_ack = 0u;
+        s_message_unread = false;
         return 0;
+    case APP_APRS_TX_JOB: {
+        if (!s_tx.worker_kind || s_tx.worker_taken || out == NULL)
+            return APP_APRS_ERROR;
+        app_aprs_tx_job_t *job = out;
+        memset(job, 0, sizeof(*job));
+        job->kind = s_tx.worker_kind;
+        if (job->kind == APP_APRS_TX_JOB_ACK) {
+            job->id_len = s_tx.ack_id_len;
+            memcpy(job->source, s_tx.ack_source, sizeof(job->source));
+            memcpy(job->id, s_tx.ack_id, sizeof(job->id));
+        }
+        s_tx.worker_taken = true;
+        return (int32_t)sizeof(*job);
+    }
     case APP_APRS_TX_GUARD:
+        return s_tx.worker_kind && s_tx.worker_taken && tx_permitted() ? 1 : 0;
+    case APP_APRS_TX_DONE:
+        if (!s_tx.worker_kind || !s_tx.worker_taken)
+            return APP_APRS_ERROR;
+        s_tx.worker_sent = arg != 0u;
         return 0;
     case APP_APRS_RX_STOP:
         APRS_RxStop();
         return 0;
     case APP_APRS_ACK_ID:
         return s_message_ack;
-    default:                                /* TX_JOB, TX_DONE included */
+    default:
         return APP_APRS_ERROR;
     }
 }
@@ -858,6 +1220,20 @@ uint8_t APRS_Unread(void)
     if (n > held)
         n = held;
     return n > 99u ? 99u : (uint8_t)n;
+}
+
+uint8_t APRS_MessageUnread(void)
+{
+    if (!s_message_unread || !APP_OverlayShortcutInstalled(APP_SHORTCUT_APRS))
+        return 0u;
+    /* If the two-sector ring has already discarded that frame, the badge must
+     * not promise a message APRS RX can no longer display. */
+    const uint16_t held = (uint16_t)(s_log.count + s_log.count_old);
+    if (!held || (uint16_t)(s_rx - s_message_rx) >= held) {
+        s_message_unread = false;
+        return 0u;
+    }
+    return 1u;
 }
 #endif
 

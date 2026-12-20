@@ -186,10 +186,10 @@ void SETTINGS_InitEEPROM(void)
     #endif
     gEeprom.KEY_LOCK = (Data[4] & 0x01) != 0;
     gEeprom.SET_NAV = (Data[4] & 0x40) != 0;
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-        gEeprom.MENU_LOCK = (Data[4] & 0x02) != 0;
-        gEeprom.SET_KEY = ((Data[4] >> 2) & 0x0F) > 4 ? 0 : (Data[4] >> 2) & 0x0F;
-    #endif
+    // MENU_LOCK and SET_KEY act only with RescueOps, but every edition keeps
+    // them, so the SetKey menu (N/A without RescueOps) shows the same value.
+    gEeprom.MENU_LOCK = (Data[4] & 0x02) != 0;
+    gEeprom.SET_KEY = ((Data[4] >> 2) & 0x0F) > 4 ? 0 : (Data[4] >> 2) & 0x0F;
     #ifdef ENABLE_VOX
         gEeprom.VOX_SWITCH       = (Data[5] <  2) ? Data[5] : false;
         gEeprom.VOX_LEVEL        = (Data[6] < 10) ? Data[6] : 1;
@@ -862,14 +862,13 @@ void SETTINGS_FactoryReset(bool bIsAll)
     // SET_NAV to false
     Data8[4] &= (uint8_t)~0x40;  // Clear bit 6 (SET_NAV) for UV-K1 by default
 
+    // MENU_LOCK, KEY_LOCK and SET_KEY to 0 in every edition: the sector was
+    // just erased (0xFF), and every edition now loads MENU_LOCK and SET_KEY.
+    Data8[4] &= (uint8_t)~0x01;
+    Data8[4] &= (uint8_t)~0x02;
+    Data8[4] &= (uint8_t)~0x3C;  // Clear bits 2-5 (SET_KEY)
+
     #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-        // MENU_LOCK & KEY_LOCK to 0
-        Data8[4] &= (uint8_t)~0x01;
-        Data8[4] &= (uint8_t)~0x02;
-
-        // SET_KEY to 0
-        Data8[4] &= (uint8_t)~0x3C;  // Clear bits 2-5 (SET_KEY)
-
         #ifdef ENABLE_FEAT_F4HWN_RESET_VFO
             Data8[7] = (1 & 0x01);
         #endif
@@ -883,9 +882,8 @@ void SETTINGS_FactoryReset(bool bIsAll)
         if (bIsAll)
             gSetting_set_fnt = FONT_VARIANT_DEFAULT;
     #endif
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-        gEeprom.MENU_LOCK = 0;
-    #endif
+    gEeprom.MENU_LOCK = 0;
+    gEeprom.SET_KEY = 0;
 
     // Reset VFO for the first time...
     #ifdef ENABLE_FEAT_F4HWN_RESET_VFO
@@ -1001,20 +999,11 @@ void SETTINGS_SaveSettings(void)
         State[3] = false;
     #endif
 
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-        State[4] =
-            (gEeprom.KEY_LOCK        ? 0x01 : 0) |
-            (gEeprom.MENU_LOCK       ? 0x02 : 0) |
-            ((gEeprom.SET_KEY & 0x0F) << 2)      |
-            (gEeprom.SET_NAV  ? 0x40 : 0);
-    #else
-        // A non-RescueOps preset owns KEY_LOCK and SET_NAV. Preserve the
-        // RescueOps-only MENU_LOCK and SET_KEY fields plus the reserved bit.
-        PY25Q16_ReadBuffer(0x00A004, &State[4], 1);
-        State[4] = (State[4] & 0xBEu) |
-                   (gEeprom.KEY_LOCK ? 0x01u : 0u) |
-                   (gEeprom.SET_NAV ? 0x40u : 0u);
-    #endif
+    State[4] =
+        (gEeprom.KEY_LOCK        ? 0x01 : 0) |
+        (gEeprom.MENU_LOCK       ? 0x02 : 0) |
+        ((gEeprom.SET_KEY & 0x0F) << 2)      |
+        (gEeprom.SET_NAV  ? 0x40 : 0);
 
     #ifdef ENABLE_VOX
         State[5] = gEeprom.VOX_SWITCH;
@@ -1370,6 +1359,25 @@ void SETTINGS_SaveMyCall(const char *call)
     memcpy(buf, call, SETTINGS_MY_CALL_LEN);
     SETTINGS_CleanMyCall(buf);
     PY25Q16_WriteBuffer(SETTINGS_MY_CALL_ADDR, buf, SETTINGS_MY_CALL_LEN, false);
+}
+
+/* The APRS options: packed flags and a format marker. The legacy record held
+ * only AprsRx, as byte 0. */
+uint8_t SETTINGS_FetchAprsOptions(void)
+{
+    uint8_t rec[2];
+    PY25Q16_ReadBuffer(APRS_SETTING_ADDR, rec, sizeof(rec));
+    if (rec[1] == APRS_SETTING_MAGIC)
+        return rec[0] & APRS_OPT_MASK;
+    if (rec[1] == APRS_SETTING_MAGIC_LEGACY && rec[0] != 0u)
+        return APRS_OPT_LISTEN;
+    return 0u;
+}
+
+void SETTINGS_SaveAprsOptions(uint8_t options)
+{
+    const uint8_t rec[2] = { (uint8_t)(options & APRS_OPT_MASK), APRS_SETTING_MAGIC };
+    PY25Q16_WriteBuffer(APRS_SETTING_ADDR, rec, sizeof(rec), false);
 }
 
 void SETTINGS_SaveChannelName(uint16_t channel, const char * name)

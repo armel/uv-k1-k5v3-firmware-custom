@@ -356,7 +356,6 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         };
     #endif
 
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
         const char gSubMenu_SET_KEY[][9] FW_ASSET =
         {
             "KEY_MENU",
@@ -365,7 +364,6 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
             "KEY_EXIT",
             "KEY_STAR"
         };
-    #endif
 #endif
 
 #define SIDEFUNCTION_NAMES(X) \
@@ -495,9 +493,7 @@ static const uint8_t CatScan[]    = {
 };
 static const uint8_t CatKeys[]    = {
     MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG, MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
-#ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     MENU_SET_KEY,
-#endif
     MENU_SET_PTT, MENU_1_CALL,
 };
 static const uint8_t CatPower[]   = {
@@ -530,9 +526,7 @@ static const uint8_t CatAudio[]   = {
 static const uint8_t CatRadio[]   = {
     MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR,
     MENU_MY_CALL,
-#ifdef ENABLE_FEAT_F4HWN_APRS
-    MENU_APRS,
-#endif
+    MENU_APRS, MENU_APRS_ACK, MENU_APRS_BCN,
 };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
@@ -1236,9 +1230,12 @@ void UI_DisplayMenu(void)
         case MENU_SET_TMR:
         case MENU_S_PRI:
 #endif
-#ifdef ENABLE_FEAT_F4HWN_APRS
+            MENU_SET_CHOICES(gSubMenu_OFF_ON);
+            goto copy_menu_choice;
+
         case MENU_APRS:
-#endif
+        case MENU_APRS_ACK:
+        case MENU_APRS_BCN:
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;
 
@@ -1792,11 +1789,9 @@ void UI_DisplayMenu(void)
                 break;
         #endif
 
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
             case MENU_SET_KEY:
                 FW_ASSETS_STRCPY(String, gSubMenu_SET_KEY, gSubMenuSelection);
-                break;                
-        #endif
+                break;
 #endif
 
         copy_menu_choice:
@@ -1913,6 +1908,11 @@ void UI_DisplayMenu(void)
         sprintf(top_right_badge, "%03d", gSubMenuSelection);
     }
 #endif
+
+    if (MENU_IsUnavailable(m)) {
+        strcpy(top_right_badge, "N/A");
+        top_right_badge_line = 5;
+    }
 
     if (top_right_badge[0] != '\0') {
         UI_MENU_DrawTopRightRoundedBadge(top_right_badge, top_right_badge_line, true, menu_item_x1, menu_item_x2);

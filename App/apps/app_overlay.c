@@ -49,6 +49,7 @@
 #endif
 #ifdef ENABLE_FEAT_F4HWN_APRS
 #include "app/aprs.h"
+#include "apps/aprs_profile.h"
 #endif
 #include "ui/helper.h"
 #include "ui/main.h"
@@ -163,6 +164,8 @@ static struct {
     bool cfg_proxy;
     bool allow_screen_saver;
     bool screen_saver_wake;
+    bool app_running;      /* overlay workspace currently executes app code */
+    bool silent_service;   /* one-shot worker: no UI/backlight/resume journal */
 #ifdef ENABLE_FMRADIO
     bool fm_dirty;
 #endif
@@ -1536,6 +1539,11 @@ static uint8_t app_read_validated_header(uint8_t slot, app_header_t *h)
  * about APRS or any other editor/target pair. */
 static void app_config_proxy_resolve(void)
 {
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    _Static_assert(APP_CONFIG_PROXY_MAX >= APRS_STORE_LEN &&
+                   sizeof(app_config_proxy_t) == APRS_STORE_ASSET_OFFSET,
+                   "APRS self-owned store exceeds the generic proxy contract");
+#endif
     app_state.cfg_proxy        = false;
     app_state.cfg_target_slot  = 0xFFu;
     app_state.cfg_proxy_len    = 0u;
@@ -1563,8 +1571,7 @@ static void app_config_proxy_resolve(void)
 
     for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
         app_header_t target;
-        if (slot == app_state.run_slot ||
-            app_read_validated_header(slot, &target) != APP_OK ||
+        if (app_read_validated_header(slot, &target) != APP_OK ||
             memcmp(target.name, proxy.target_name, APP_NAME_LEN) != 0 ||
             proxy.target_offset > target.asset_size ||
             proxy.target_len > target.asset_size - proxy.target_offset)
@@ -1665,6 +1672,9 @@ void APP_NotifySlotChanged(void)
 {
     app_state.shortcuts_cached = false;
     app_state.slot_revision++;
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    APRS_AppSlotsChanged();
+#endif
 }
 
 /* Position of a shortcut ID in shortcut_slots[], -1 if unknown.  Every
@@ -2363,6 +2373,8 @@ static uint8_t app_launch(uint8_t slot)
     uint8_t rc = app_read_validated_header(slot, &h);
     if (rc != APP_OK)
         return rc;
+    if (app_state.silent_service && !(h.flags & APP_FLAG_SILENT_SERVICE))
+        return APP_ERR_CAP;
 
     /* The app's absolute data references only resolve if it runs at the exact
      * VMA it was linked for. The overlay VMA varies with the firmware's RAM
@@ -2448,21 +2460,26 @@ static uint8_t app_launch(uint8_t slot)
     /* Log the launch, after making room for the run if little is left; a
      * hand-off launch with its sender and message, for a resume. */
     app_state.journal_pending = false;
-    const uint8_t sent = app_state.handoff_unread ? (uint8_t)(1u + app_state.handoff_len) : 0u;
-    app_journal_write(slot, &app_state.handoff_from, sent,
-                      APP_JOURNAL_RESERVE, sent != 0u);
+    if (!app_state.silent_service) {
+        const uint8_t sent = app_state.handoff_unread ?
+                             (uint8_t)(1u + app_state.handoff_len) : 0u;
+        app_journal_write(slot, &app_state.handoff_from, sent,
+                          APP_JOURNAL_RESERVE, sent != 0u);
 
-    app_state.allow_screen_saver = (h.flags & APP_FLAG_SCREEN_SAVER) != 0;
-    app_state.screen_saver_wake = false;
-    APP_ModalScreenSaverExit();
-    BACKLIGHT_TurnOn();
+        app_state.allow_screen_saver = (h.flags & APP_FLAG_SCREEN_SAVER) != 0;
+        app_state.screen_saver_wake = false;
+        APP_ModalScreenSaverExit();
+        BACKLIGHT_TurnOn();
+    }
 
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     /* The caller enters from a debounced key event, so the resident key state
      * still contains that trigger while the modal app is running. Clear it so
      * K5Viewer is allowed to mirror overlay frames immediately. */
-    gKeyReading0 = KEY_INVALID;
-    gKeyReading1 = KEY_INVALID;
+    if (!app_state.silent_service) {
+        gKeyReading0 = KEY_INVALID;
+        gKeyReading1 = KEY_INVALID;
+    }
 #endif
 
     /* Pin RX to the user-selected VFO before the app runs. Under dual watch
@@ -2486,22 +2503,29 @@ static uint8_t app_launch(uint8_t slot)
 
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - app_cycles_raw();
+    app_state.app_running = true;
     entry(&app_api);
+    app_state.app_running = false;
 
     /* A capture the app left open must not keep PA4 and the DAC. */
     app_af_capture_close();
 #ifdef ENABLE_FEAT_F4HWN_APRS
-    APRS_Resume();
+    /* Only the visible APRS app restarts the resident cadence. A silent
+     * worker must preserve the deadline it is currently servicing, and an
+     * unrelated app must not postpone beacons merely because it was opened. */
+    APRS_Resume(!app_state.silent_service &&
+                app_name_is(h.name, APRS_APP_NAME));
 #endif
 #ifdef APP_SERIAL
     app_serial_release();
 #endif
 
     /* First thing after the app: nothing has drawn over its last screen yet. */
-    if (h.flags & APP_FLAG_SAVE_SCREEN)
+    if (!app_state.silent_service && (h.flags & APP_FLAG_SAVE_SCREEN))
         app_screen_save(slot, h.asset_size, ws);
 
-    APP_ModalScreenSaverExit();
+    if (!app_state.silent_service)
+        APP_ModalScreenSaverExit();
     app_state.allow_screen_saver = false;
     app_state.screen_saver_wake = false;
 
@@ -2532,7 +2556,8 @@ static uint8_t app_launch(uint8_t slot)
     }
 #endif
     /* Everything is committed: nothing left to resume. */
-    app_journal_write(APP_JOURNAL_IDLE, app_state.cfg_buf, 0u, 0u, false);
+    if (!app_state.silent_service)
+        app_journal_write(APP_JOURNAL_IDLE, app_state.cfg_buf, 0u, 0u, false);
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_Resume();
 #endif
@@ -2585,6 +2610,29 @@ uint8_t APP_LaunchOverlay(uint8_t slot)
             return APP_CHAIN_ABORTED;
         app_state.handoff_unread = true;   /* until read, or the target's own handoff() */
     }
+}
+
+/* A resident service owns the foreground before and after this call. Load one
+ * explicitly compatible app, let it take its job through its resident API and
+ * return after that single job. No hand-off, key-release wait, UI wake or
+ * resume journal is part of this path. */
+uint8_t APP_RunSilentService(uint8_t slot)
+{
+    /* A nested launch would overwrite the 4 KiB workspace from which the
+     * foreground app is currently executing. The resident scheduler normally
+     * prevents it; keep the loader safe if a future app calls it indirectly. */
+    if (app_state.silent_service || app_state.app_running)
+        return APP_ERR_CAP;
+    const uint8_t saved_next = app_state.handoff_next;
+    const bool saved_unread = app_state.handoff_unread;
+    app_state.handoff_next = 0u;
+    app_state.handoff_unread = false;
+    app_state.silent_service = true;
+    const uint8_t rc = app_launch(slot);
+    app_state.silent_service = false;
+    app_state.handoff_next = saved_next;
+    app_state.handoff_unread = saved_unread;
+    return rc;
 }
 
 uint8_t APP_ResumeOverlay(void)

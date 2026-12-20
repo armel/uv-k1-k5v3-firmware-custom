@@ -142,9 +142,7 @@ enum
     #ifdef ENABLE_FEAT_F4HWN_VOL
         MENU_SET_VOL,
     #endif
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
         MENU_SET_KEY,
-    #endif
     #ifdef ENABLE_NOAA
         MENU_NOAA_S,
     #endif
@@ -167,12 +165,14 @@ enum
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
     MENU_SET_SAV,
 #endif
-#ifdef ENABLE_FEAT_F4HWN_APRS
-    // Background APRS RX at power-on. Appended to keep existing ids stable.
+    // Background APRS RX at power-on. Appended to keep existing ids stable;
+    // in every edition, N/A without APRS_OPTIONS_AVAILABLE (settings.h).
     MENU_APRS,
-#endif
     // Station callsign read by the apps. Appended to keep existing ids stable.
     MENU_MY_CALL,
+    // Resident APRS ACK and beacon services. Appended to keep existing ids stable.
+    MENU_APRS_ACK,
+    MENU_APRS_BCN,
 };
 
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
@@ -242,9 +242,7 @@ extern const char            gSubMenu_D_RSP[4][11];
     #ifdef ENABLE_FEAT_F4HWN_NARROWER
         extern const char    gSubMenu_SET_NFM[2][9];
     #endif
-    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
         extern const char    gSubMenu_SET_KEY[5][9];
-    #endif
     #ifdef ENABLE_FEAT_F4HWN_AUDIO
         extern const char    gSubMenu_SET_AUD_FM[5][6];
         extern const char    gSubMenu_SET_AUD_AM[3][6];

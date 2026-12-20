@@ -199,10 +199,8 @@ typedef struct {
 #ifdef ENABLE_FEAT_F4HWN
     bool                  SET_NAV;
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-    bool                  MENU_LOCK;
-    uint8_t               SET_KEY;
-#endif
+    bool                  MENU_LOCK;   // RescueOps; kept in every edition
+    uint8_t               SET_KEY;     // RescueOps power-on key (SetKey menu)
     bool                  VOX_SWITCH;
     uint8_t               VOX_LEVEL;
 #ifdef ENABLE_VOICE
@@ -357,13 +355,27 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
     void SETTINGS_ResetTxLock(void);
 #endif
 
-// Background APRS RX at power-on (app/aprs.c): on/off and a format marker at
-// 0xA18E..0xA18F, past the main settings window (0xA178) and at the address
-// the UV-K10 Pro uses. The EEPROM view maps it on its own, so CHIRP can edit
-// it. Off when the marker is missing: listening keeps the radio out of power
-// save. Each config bank keeps its own.
+// Resident APRS options (app/aprs.c): packed flags (AprsRx 0x01, AprsAk 0x02,
+// AprsBn 0x04) and a format marker at 0xA18E..0xA18F, past the main settings
+// window (0xA178) and at the addresses and values the UV-K10 Pro uses. The
+// EEPROM view maps them on their own, so CHIRP can edit them. All are off when
+// the marker is missing: listening keeps the radio out of power save. 0xA7 was
+// the AprsRx-only record (on/off, marker). Each config bank keeps its own.
 #define APRS_SETTING_ADDR     0x00A18Eu
-#define APRS_SETTING_MAGIC    0xA7u
+#define APRS_SETTING_MAGIC_LEGACY 0xA7u
+#define APRS_SETTING_MAGIC    0xA8u
+#define APRS_OPT_LISTEN       0x01u   // AprsRx
+#define APRS_OPT_ACK          0x02u   // AprsAk
+#define APRS_OPT_BEACON       0x04u   // AprsBn
+#define APRS_OPT_MASK         0x07u
+uint8_t SETTINGS_FetchAprsOptions(void);        // APRS_OPT_* flags; 0 without the marker
+void    SETTINGS_SaveAprsOptions(uint8_t options);
+// The options act only with the APRS service and the overlay apps that show
+// and send its frames (Fusion). Every edition has the three menus all the
+// same: elsewhere (Service) they read N/A and keep their values for Fusion.
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+#define APRS_OPTIONS_AVAILABLE 1
+#endif
 
 // Station callsign (MyCall menu): up to 10 characters at 0xA190..0xA199,
 // A-Z, 0-9 and '/', NUL-padded, at the address the UV-K10 Pro uses. Erased

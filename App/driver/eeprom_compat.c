@@ -72,7 +72,7 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
                                                 // Settings Version * 16 Bytes              0x00A160 -> 0x00A170
                                                 // Settings Mixed Scan Lists * 8 Bytes      0x00A170 -> 0x00A178
 
-    _MK_MAPPING(0x00A18E, 0x00A18E, 0x00A19A),  // APRS RX at power-on + format marker
+    _MK_MAPPING(0x00A18E, 0x00A18E, 0x00A19A),  // APRS options (AprsRx/Ak/Bn) + format marker
                                                 // (APRS_SETTING_ADDR, app/aprs.c), then
                                                 // MyCall (SETTINGS_MY_CALL_ADDR) 0xA190 ->
                                                 // 0xA19A, so CHIRP and AirCopy (its settings

@@ -98,7 +98,7 @@ static void MENU_ApplyConfigBank(uint8_t bank)
     MB_ApplyBankMapping(bank);
     SETTINGS_InitEEPROM(true);
 #ifdef ENABLE_FEAT_F4HWN_APRS
-    APRS_LoadSetting();   /* AprsRx is per bank, as the other settings */
+    APRS_LoadSetting();   /* the APRS options are per bank, as the other settings */
 #endif
 
     /* These shadows preserve the configured RX mode while scan and Full Watch
@@ -246,6 +246,33 @@ static const MenuSetting gMenuSettings[] = {
 #undef MENU_SETTING
 };
 
+#ifndef ENABLE_FEAT_F4HWN_APRS
+/* The APRS_OPT_* flag of an APRS menu without the APRS service (Service). */
+static uint8_t MENU_AprsOption(uint8_t menu_id)
+{
+    return menu_id == MENU_APRS ? APRS_OPT_LISTEN :
+           menu_id == MENU_APRS_ACK ? APRS_OPT_ACK : APRS_OPT_BEACON;
+}
+#endif
+
+bool MENU_IsUnavailable(uint8_t menu_id)
+{
+    switch (menu_id) {
+#ifndef APRS_OPTIONS_AVAILABLE
+    case MENU_APRS:
+    case MENU_APRS_ACK:
+    case MENU_APRS_BCN:
+        return true;    // no APRS service or no overlay apps (Service)
+#endif
+#ifndef ENABLE_FEAT_F4HWN_RESCUE_OPS
+    case MENU_SET_KEY:
+        return true;    // no RescueOps (Service)
+#endif
+    default:
+        return false;
+    }
+}
+
 static const MenuSetting *MENU_FindSetting(uint8_t id)
 {
     for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettings); i++)
@@ -297,12 +324,12 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = ARRAY_SIZE(gSubMenu_F_LOCK) - 1;
             break;
 
-#ifdef ENABLE_FEAT_F4HWN_APRS
         case MENU_APRS:
+        case MENU_APRS_ACK:
+        case MENU_APRS_BCN:
             //*pMin = 0;
             *pMax = 1;
             break;
-#endif
 
         case MENU_TXP:
             //*pMin = 0;
@@ -515,12 +542,10 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
                 *pMax = ARRAY_SIZE(gSubMenu_SET_NFM) - 1;
                 break;
         #endif
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
             case MENU_SET_KEY:
                 //*pMin = 0;
                 *pMax = 4;
                 break;
-        #endif
 #endif
 
         case MENU_VOL: {
@@ -891,6 +916,12 @@ void MENU_AcceptSetting(void)
         case MENU_APRS:
             // Saved in its own record and applied now, not through gEeprom.
             APRS_SetAutoListen(gSubMenuSelection != 0);
+            break;
+        case MENU_APRS_ACK:
+            APRS_SetAutoAck(gSubMenuSelection != 0);
+            break;
+        case MENU_APRS_BCN:
+            APRS_SetBackgroundBeacon(gSubMenuSelection != 0);
             break;
 #endif
 
@@ -1304,6 +1335,19 @@ void MENU_ShowCurrentSetting(void)
         case MENU_APRS:
             gSubMenuSelection = gAprsAutoListen;
             break;
+        case MENU_APRS_ACK:
+            gSubMenuSelection = APRS_GetAutoAck();
+            break;
+        case MENU_APRS_BCN:
+            gSubMenuSelection = APRS_GetBackgroundBeacon();
+            break;
+#else
+        case MENU_APRS:
+        case MENU_APRS_ACK:
+        case MENU_APRS_BCN:
+            gSubMenuSelection = (SETTINGS_FetchAprsOptions() &
+                                 MENU_AprsOption(menu_id)) != 0u;
+            break;
 #endif
 
 #ifndef ENABLE_FEAT_F4HWN
@@ -1382,11 +1426,9 @@ void MENU_ShowCurrentSetting(void)
                 gSubMenuSelection = gSetting_set_nfm;
                 break;
         #endif
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
             case MENU_SET_KEY:
                 gSubMenuSelection = gEeprom.SET_KEY;
                 break;
-        #endif
         case MENU_TX_LOCK:
             gSubMenuSelection = gTxVfo->TX_LOCK;
             break;
@@ -1902,6 +1944,12 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
     if (!gIsInSubMenu)
     {
         const int m = UI_MENU_GetCurrentMenuId();
+
+        if (MENU_IsUnavailable(m))
+        {   // N/A: shown with its kept value, not editable
+            gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+            return;
+        }
 
         #ifdef ENABLE_VOICE
             if (m != MENU_SCR)

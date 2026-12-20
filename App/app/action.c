@@ -142,7 +142,9 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
-#ifdef ENABLE_FEAT_F4HWN_APRS
+/* The action opens the APRS app: none without overlay apps (Service), where
+ * the empty entry makes ACTION_IsAvailable() refuse it. */
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_APRS] = &ACTION_Aprs,
 #endif
 };
@@ -377,7 +379,7 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
 #if defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         case ACTION_OPT_BEACON:
 #endif
-#ifdef ENABLE_FEAT_F4HWN_APRS
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         case ACTION_OPT_APRS:
 #endif
             return true;
@@ -588,12 +590,10 @@ void ACTION_Beacon(void)
 }
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_APRS
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 void ACTION_Aprs(void)
 {
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    ACTION_LaunchApp(APP_SHORTCUT_APRS);   /* APRS RX shows the APRS log */
-#endif
+    ACTION_LaunchApp(APP_SHORTCUT_APRS);   /* the APRS app, on APRS RX */
 }
 #endif
 

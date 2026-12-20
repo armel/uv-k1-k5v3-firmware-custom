@@ -182,6 +182,16 @@ typedef struct {
 #define APP_FLAG_LOG_MASK    0x00F0u
 #define APP_LOG_SECTORS_MAX  15u
 /* 0x2000: free (was APP_FLAG_BIG_SLOT, the fixed big slots). */
+/* The app recognises a resident one-shot job before entering its UI and can be
+ * called through APP_RunSilentService(). Unknown flags are ignored by older
+ * firmware, so the same app remains usable there as an ordinary overlay. */
+#define APP_FLAG_SILENT_SERVICE 0x4000u
+
+/* The keypad of this firmware tree, for the asset generators that name keys
+ * on screen (the key codes are the same on both radios): 1 on the UV-K10 Pro,
+ * whose UP and DOWN keys are LEFT and RIGHT and which has A/B, BAND and V/M;
+ * 0 on the UV-K1, with UP and DOWN and the side keys only. */
+#define APP_KEYPAD_K10 0u
 #define APP_VERSION_LEN   16
 
 /* Shortcut IDs: the value of the header's shortcut field, one per app (the
@@ -287,6 +297,10 @@ uint8_t APP_ValidateSlot(uint8_t slot, app_header_t *out_header);
  * APP_CHAIN_ABORTED means a runaway-chain guard stopped the sequence.  The
  * internal flash is never touched while an overlay is executing. */
 uint8_t APP_LaunchOverlay(uint8_t slot);
+/* Run one APP_FLAG_SILENT_SERVICE app without UI, backlight, resume journal or
+ * hand-off chaining. The app obtains its job from its resident service API and
+ * must return after that single job. */
+uint8_t APP_RunSilentService(uint8_t slot);
 
 /* Once at power-on: read the resume journal (security register 1) and, when
  * the radio was switched off inside an app, commit the config that app last

@@ -367,12 +367,16 @@ void UI_DisplayStatus()
     #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     else {
         // APRS frames received since APRS RX was last open and still in the
-        // log, last in priority:
+        // log, last in priority, or "M" for an unread direct message:
         // a capsule as wide as the F icon (x + 1 to x + 9), the count centred
         // in the smallest font (3 px a digit, 1 px between: 3 or 7 px).
+        const uint8_t messages = APRS_MessageUnread();
         const uint8_t unread = APRS_Unread();
-        if (unread) {
-            sprintf(str, "%u", unread);
+        if (messages || unread) {
+            if (messages)
+                strcpy(str, "M");
+            else
+                sprintf(str, "%u", unread);
             const uint8_t w = (uint8_t)(4u * strlen(str) - 1u);
             GUI_DisplaySmallest(str, (uint8_t)(x + 1u + (9u - w) / 2u), 1, true, true);
             line[x + 1u] ^= 0x3E;
