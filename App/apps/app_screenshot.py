@@ -590,6 +590,26 @@ class Emu:
             self.ret(875 if name == "fm_lo" else 1080)
         elif name == "fm_valid":
             self.ret(1)
+        elif name == "rflog_ctl" and "rflog" in sc:
+            # The scenario's RX/TX log, oldest first, the slot being the index:
+            # STATE, then OLDER (from APP_RFLOG_HEAD: the newest) and NEWER.
+            op, arg, out = self.r(0), self.r(1), self.r(2)
+            log = sc["rflog"]
+            if op == 0:                               # APP_RFLOG_STATE: on, traffic
+                self.ret(3 if log else 1)
+            elif op in (1, 2):
+                s = (len(log) - 1 if arg == 0xFFFF else arg - 1) if op == 1 else arg + 1
+                if out and 0 <= s < len(log):
+                    freq, dur, chan, flags, meter, batt, label = log[s]
+                    number = 0xFFFF if flags & 0x08 else \
+                        sum(1 for e in log[s + 1:] if not e[3] & 0x08)
+                    u.mem_write(out, struct.pack("<IHHBBBBH11s3x", freq, dur, chan, flags, meter,
+                                                 batt, 0, number, label.encode()[:10]))
+                    self.ret(s)
+                else:
+                    self.ret(-1)
+            else:
+                self.ret(0)
         elif name in ("led", "backlight_on", "backlight_update", "battery_sample", "set_agc",
                       "set_af", "audio_path", "prepare_tone", "tones_off_rx", "cfg_save",
                       "audio_scope", "tx_set_params", "tx_tone", "tx_mute", "tx_end",
@@ -906,6 +926,18 @@ SCENARIOS = {
                     usb_host=True),
     "sigfind": dict(shots=[("main", 3000)], audio=lambda: tones_audio((1000, 200)), rssi=steady_rssi(-82)),
     # A few memory channels in three scan lists, for the mr service.
+    # A morning's RX/TX log, newest at the top: (frequency in 10 Hz, seconds,
+    # channel or 0xFFFF for the VFO, flags TX 0x01 / session 0x08, S-meter or
+    # power, battery centivolts above 6 V, channel name).
+    "rflog": dict(shots=[("main", 1500)],
+                  rflog=[(14550000, 0, 0xFFFF, 0x08, 0, 0xFF, ""),
+                         (44600625, 3, 40, 0, 4, 190, "PMR 1"),
+                         (14550000, 15, 0xFFFF, 0x01, 6, 186, ""),
+                         (14480000, 1, 12, 0, 5, 186, "APRS"),
+                         (43350000, 5, 0xFFFF, 0, 3, 185, ""),
+                         (14577500, 23, 3, 0, 7, 184, "PARIS R7"),
+                         (14517500, 8, 3, 0x01, 7, 182, "PARIS R7"),
+                         (14577500, 12, 3, 0, 19, 182, "PARIS R7")]),
     "channelbook": dict(shots=[("main", 1500)], lists=["2M", "70CM", "PMR"],
                         channels=[(14550000, "CALL 2M", 1), (14565000, "R2 RELAIS", 1),
                                   (14480000, "APRS", 1), (14580000, "ISS", 1),
