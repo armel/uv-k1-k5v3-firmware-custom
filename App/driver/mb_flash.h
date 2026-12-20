@@ -262,12 +262,18 @@ uint8_t MB_SetActiveBank(uint8_t bank);
  * External flash only, never brick-critical. */
 uint8_t MB_BankErase(uint8_t bank);
 
+/* Copy a whole config bank onto another (CpyCfg): erase the destination, copy
+ * it page by page (erased pages are skipped), then compare both CRC-32s.
+ * External flash only, never brick-critical; the caller refuses the active
+ * bank as destination and saves pending settings first. progress may be NULL. */
+typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress);
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */
 /* -------------------------------------------------------------------------- */
-
-/* Progress callback for the (slow) slot-0 self-backup; may be NULL. */
-typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
 
 /* Does the running internal firmware carry the DECLARED identity of `slot`
  * (CRC32 over image_size == the slot header's image_crc32)? This checks the

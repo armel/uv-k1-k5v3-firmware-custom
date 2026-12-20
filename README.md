@@ -69,7 +69,8 @@ for everyday use and is the base inherited by the specialized editions. It inclu
 - automatic RX/TX activity logging with RF Log,
 - Full Watch across VFO A, VFO B and up to two priority channels,
 - Multiboot with one protected Main backup and four user firmware slots,
-- independent Multiconfig banks, switchable at runtime through `SetCfg`.
+- independent Multiconfig banks, switchable at runtime through `SetCfg` and
+  copied onto one another through `CpyCfg`.
 
 Fusion also includes the overlay-apps platform: applications are loaded from
 external Flash and run in a 4 KiB RAM overlay. The additional presets are:
@@ -107,6 +108,13 @@ redefine the default configuration bank of a firmware slot: selecting a
 firmware through Multiboot always restores the natural association between the
 selected slot and its bank (`Main` to `CFG M`, or slot `N` to `CFG N`). Select
 another bank with `SetCfg` again after switching firmware if required.
+
+The `CpyCfg` menu, just after `SetCfg`, copies the active bank onto another one:
+`M TO C2` copies `CFG M` onto `CFG 2`, and only the other banks are offered.
+After the same confirmation, a gauge under the choice follows the copy, which
+is then checked by CRC, and the menu stays on `CpyCfg`. The active bank stays
+selected; the copy replaces everything the destination held. As with `SetCfg`,
+a bank is only useful to a firmware whose configuration layout it matches.
 
 ### Full Watch
 
@@ -443,7 +451,8 @@ the receiving radio must be restarted after a successful Flash clone.
   - `SetVol`: RX audio volume,
   - `SetScn`: scan mode,
   - `SetNav`: radio-specific navigation layout,
-  - `SetCfg`: apply another Multiconfig bank without restarting.
+  - `SetCfg`: apply another Multiconfig bank without restarting,
+  - `CpyCfg`: copy the active Multiconfig bank onto another one.
 - Improved `PonMsg`, `BackLt`, `TxTOut`, `ScnRev` and `KeyLck` menus.
 - Full VFO state restoration with a long press on `EXIT`.
 - Squelch changes made with `F + UP` or `F + DOWN` are persisted.

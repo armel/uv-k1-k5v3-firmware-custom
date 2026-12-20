@@ -149,6 +149,9 @@ enum
     MENU_SET_NAV,
     #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
         MENU_SET_CFG,
+        #ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        MENU_CPY_CFG,
+        #endif
     #endif
     #ifdef ENABLE_FEAT_F4HWN_AUDIO
         MENU_SET_AUD,
@@ -291,6 +294,9 @@ extern int               edit_index;
 extern bool              edit_is_uppercase;
 
 void UI_DisplayMenu(void);
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+extern uint8_t gCpyCfgProgress;   // CpyCfg gauge, 0..64 px; 16 steps of 4 (one per 4 KiB sector)
+#endif
 int UI_MENU_GetCurrentMenuId();
 uint8_t UI_MENU_GetMenuIdx(uint8_t id);
 uint8_t UI_MENU_GetViewPos(uint8_t id);

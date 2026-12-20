@@ -127,6 +127,10 @@ const char gSubMenu_OFF_ON[][4] FW_ASSET =
 
 const char* gSubMenu_NA = "N/A";
 
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t gCpyCfgProgress;
+#endif
+
 const char gSubMenu_RXMode[][16] FW_ASSET =
 {
     "MAIN\nONLY",       // TX and RX on main only
@@ -483,6 +487,9 @@ static const uint8_t CatChannels[] = {
     MENU_MEM_CH, MENU_DEL_CH, MENU_MEM_NAME,
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     MENU_SET_CFG,
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+    MENU_CPY_CFG,
+#endif
 #endif
 };
 static const uint8_t CatScan[]    = {
@@ -1637,6 +1644,28 @@ void UI_DisplayMenu(void)
             if (gSubMenuSelection != 0)
                 String[4] = (char)('0' + gSubMenuSelection);
             break;
+
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        case MENU_CPY_CFG:
+        {   /* "M TO C2": the active bank onto the chosen one, the gauge below
+             * while the copy runs */
+            const uint8_t src = MB_GetActiveBank();
+            const uint8_t dst = MB_CopyTarget((uint8_t)gSubMenuSelection);
+            char *out = String;
+            if (src != 0u)
+                *out++ = 'C';
+            *out++ = src ? (char)('0' + src) : 'M';
+            strcpy(out, " TO ");
+            out += 4;
+            if (dst != 0u)
+                *out++ = 'C';
+            *out++ = dst ? (char)('0' + dst) : 'M';
+            *out = '\0';
+            if (gAskForConfirmation == 2)
+                ST7565_Gauge(4, 0, 64, gCpyCfgProgress);
+            break;
+        }
+#endif
 #endif
 
         case MENU_F1SHRT:
@@ -1929,6 +1958,9 @@ void UI_DisplayMenu(void)
          m == MENU_MY_CALL  ||
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
          m == MENU_SET_CFG  ||
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+         m == MENU_CPY_CFG  ||
+#endif
 #endif
          m == MENU_DEL_CH) && gAskForConfirmation)
     {   // display confirmation

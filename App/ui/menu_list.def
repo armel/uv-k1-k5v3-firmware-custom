@@ -142,6 +142,9 @@
 #endif
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     MENU_ITEM("SetCfg",      MENU_SET_CFG       ) // load another settings bank
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+    MENU_ITEM("CpyCfg",      MENU_CPY_CFG       ) // copy the active bank onto another
+#endif
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
     MENU_ITEM("SetFnt",      MENU_SET_FNT       )

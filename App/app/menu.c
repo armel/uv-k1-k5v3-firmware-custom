@@ -273,6 +273,15 @@ bool MENU_IsUnavailable(uint8_t menu_id)
     }
 }
 
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+/* MB_BankCopy progress: redraw CpyCfg with its gauge (UI_DisplayMenu blits). */
+static void MENU_CpyCfgProgress(uint32_t done, uint32_t total)
+{
+    gCpyCfgProgress = (uint8_t)(total ? done * 64u / total : 64u);
+    UI_DisplayMenu();
+}
+#endif
+
 static const MenuSetting *MENU_FindSetting(uint8_t id)
 {
     for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettings); i++)
@@ -391,6 +400,11 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = MB_BANK_COUNT - 1;
             break;
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        case MENU_CPY_CFG:   /* every bank but the active one (MB_CopyTarget) */
+            *pMax = MB_BANK_COUNT - 2;
+            break;
+#endif
 #endif
 
         case MENU_COMPAND:
@@ -1108,6 +1122,12 @@ void MENU_ShowCurrentSetting(void)
         case MENU_SET_CFG:
             gSubMenuSelection = MB_GetActiveBank();
             break;
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        case MENU_CPY_CFG:   /* the bank after the active one, M after the last */
+            gSubMenuSelection = MB_GetActiveBank() < MB_BANK_COUNT - 1u ?
+                                MB_GetActiveBank() : 0;
+            break;
+#endif
 #endif
 
         case MENU_R_DCS:
@@ -2033,6 +2053,9 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             m == MENU_DEL_CH ||
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
             m == MENU_SET_CFG ||
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+            m == MENU_CPY_CFG ||
+#endif
 #endif
             m == MENU_MEM_NAME ||
             m == MENU_MY_CALL)
@@ -2064,6 +2087,27 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
                         #endif
                     }
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+                    else if (m == MENU_CPY_CFG)
+                    {
+                        /* The copy runs in the menu: the gauge fills under
+                         * "M TO C2", then the menu stays on CpyCfg. */
+                        SETTINGS_SaveSettings();   /* copy the latest values */
+                        const uint8_t err = MB_BankCopy(MB_GetActiveBank(),
+                                                        MB_CopyTarget((uint8_t)gSubMenuSelection),
+                                                        MENU_CpyCfgProgress);
+                        gCpyCfgProgress = 0;
+                        if (err != MB_OK)
+                            UI_MultibootShowConfigError(err);
+
+                        gFlagAcceptSetting    = false;
+                        gIsInSubMenu          = false;
+                        gAskForConfirmation   = 0;
+                        gRequestDisplayScreen = DISPLAY_MENU;
+                        SCANNER_Stop();
+                        return;
+                    }
+#endif
                     else if (m == MENU_SET_CFG)
                     {
                         /* Persist the chosen config bank before applying it. With

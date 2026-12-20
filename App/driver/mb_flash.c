@@ -1183,6 +1183,52 @@ uint8_t MB_BankErase(uint8_t bank)
     return MB_OK;
 }
 
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress)
+{
+    if (src >= MB_BANK_COUNT || dst >= MB_BANK_COUNT || src == dst)
+        return MB_ERR_SLOT;
+
+    const uint32_t from = MB_BankBase(src);
+    const uint32_t to   = MB_BankBase(dst);
+    uint8_t page[MB_EXT_PAGE];
+
+    /* The destination changes behind the driver's back (see MB_BankErase). */
+    PY25Q16_InvalidateCache();
+
+    mb_spi_err = 0;
+    mb_spi_polled_mode();
+    for (uint32_t off = 0; off < MB_BANK_SIZE; off += MB_EXT_PAGE)
+    {
+        if ((off & (MB_EXT_SECTOR - 1u)) == 0u)
+        {
+            if (!mb_ext_sector_erase(to + off))
+                return MB_ERR_SPI;
+            if (progress)
+                progress(off, MB_BANK_SIZE);
+        }
+
+        mb_ext_read(from + off, page, MB_EXT_PAGE);
+        if (mb_spi_err)
+            return MB_ERR_SPI;
+
+        bool erased = true;
+        for (uint32_t i = 0; i < MB_EXT_PAGE && erased; i++)
+            erased = page[i] == 0xFFu;
+        if (!erased && !mb_ext_page_program(to + off, page, MB_EXT_PAGE))
+            return MB_ERR_SPI;
+    }
+
+    const uint32_t crc_from = mb_ext_image_crc32(from, MB_BANK_SIZE);
+    const uint32_t crc_to   = mb_ext_image_crc32(to, MB_BANK_SIZE);
+    if (mb_spi_err)
+        return MB_ERR_SPI;
+    if (progress)
+        progress(MB_BANK_SIZE, MB_BANK_SIZE);
+    return crc_from == crc_to ? MB_OK : MB_ERR_CRC;
+}
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */
 /* -------------------------------------------------------------------------- */
