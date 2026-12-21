@@ -6,8 +6,7 @@ channel name or the frequency (bold for a transmission), `RX` or `TX` and a
 detail. A horizontal line marks a session: a power-on, or `RfLog` switched on.
 
 The **RF LOG** side-key action opens it (shortcut `rflog`). When RF Log is not
-installed, the action shows `N/A`, as it always does in the Service edition,
-which has no overlay apps.
+installed, the action shows `N/A`.
 
 The firmware logs while `RfLog` (Radio menu) is `ON`; it is `OFF` by default.
 The app shows the log and can clear it whatever that setting; `OFF` in its
@@ -25,7 +24,7 @@ runs.
 
 The firmware keeps the log (1024 entries in external flash, the oldest
 overwritten first) and exports it to UV Studio. The app reads it through
-`rflog_ctl` (API level 7): `APP_RFLOG_OLDER` / `APP_RFLOG_NEWER` walk the
+`rflog_ctl` (API level 5): `APP_RFLOG_OLDER` / `APP_RFLOG_NEWER` walk the
 entries slot by slot and give the 512 newest RX/TX rows, with the channel name
 resolved in the config bank the row was logged in; `APP_RFLOG_CLEAR` erases
 the log. The app never knows where the log lies in flash (it differs between

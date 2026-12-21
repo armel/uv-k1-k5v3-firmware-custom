@@ -9,7 +9,7 @@
  * app_overlay.c) is replicated here so this module stays self-contained.
  *
  * Every frame goes to the APRS log in the external flash; the APRS RX overlay
- * app shows it (aprs_ctl, API levels 5 and 6) and runs this demodulator while it is
+ * app shows it (aprs_ctl, API level 5) and runs this demodulator while it is
  * open: one demodulator, one store.
  *
  * With overlay apps, a compact scheduler ported from the UV-K10 Pro also flags
@@ -1136,7 +1136,7 @@ static int32_t log_read(uint32_t back, app_aprs_frame_t *out)
     return (int32_t)n;
 }
 
-/* The aprs_ctl service (API levels 5 and 6, APP_APRS_* in app_api.h), as on
+/* The aprs_ctl service (API level 5, APP_APRS_* in app_api.h), as on
  * the UV-K10 Pro, one-shot beacon and ACK jobs included. */
 int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
 {

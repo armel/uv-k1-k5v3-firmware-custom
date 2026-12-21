@@ -12,10 +12,10 @@ The profile is a versioned 110-byte block. Its comment field holds up to 89 prin
 ASCII characters, of which the editor uses 64 (what fits on screen without scrolling).
 The callsign is not in it: the `CALLSIGN` line edits the radio's `MyCall`
 setting (also in the Radio menu), the one every app uses, through the API
-level 6 service `my_call_set`, which stages it: the loader writes it when the app
+level 5 service `my_call_set`, which stages it: the loader writes it when the app
 exits, like the profile. APRS Edit declares the mutable APRS TX asset block in its own asset
 prefix. The resident loader validates and stages the update, then writes APRS
-TX's asset and CRC when APRS Edit exits. The application requires API level 6.
+TX's asset and CRC when APRS Edit exits. The application requires API level 5.
 
 ## Index
 

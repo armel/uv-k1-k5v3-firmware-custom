@@ -8,7 +8,7 @@ menu.
 
 ## Requirements and install
 
-- F4HWN Fusion firmware with overlay ABI 1 and API level 6 (`my_call_set`).
+- F4HWN Fusion firmware with overlay ABI 1 and API level 5 (`my_call_set`).
 - `CW Mem` installed: CW Mem Edit writes CW Mem's user block. Without it, the
   app shows `Install CW Mem` and saves nothing.
 - Build: `./compile-app.sh cwmemedit`, output `build/Apps/CWMemEdit.app`;

@@ -17,7 +17,7 @@
 /*
  * RF Log - overlay app. Shows the resident RX/TX log (the RfLog menu turns
  * logging on), formerly the firmware's own RF LOG screen. The firmware keeps
- * the log; the app walks it through rflog_ctl (API level 7) and never knows
+ * the log; the app walks it through rflog_ctl (API level 5) and never knows
  * where it lies in flash.
  *
  * One row per RX or TX: the number (1 = the newest), the channel name or the

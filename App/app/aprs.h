@@ -10,7 +10,7 @@
  *
  * Every frame goes to the APRS log, two sectors of the external flash. The
  * APRS RX overlay app shows that log and keeps this demodulator running while
- * it is open, through the aprs_ctl service (API levels 5 and 6, APP_APRS_*).
+ * it is open, through the aprs_ctl service (API level 5, APP_APRS_*).
  * With overlay apps enabled, the service also detects direct messages and can
  * auto-ACK them or continue APRS's saved beacon interval in the background.
  */

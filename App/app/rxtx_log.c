@@ -7,7 +7,7 @@
  * RX/TX log: every RX and TX session goes to a ring of 32-byte entries in
  * external flash while the RfLog setting is on. K5Viewer exports it, and the
  * RF Log overlay app reads and clears it through RXTX_LOG_AppCtl (rflog_ctl,
- * API level 7). The firmware has no screen of its own for it.
+ * API level 5). The firmware has no screen of its own for it.
  */
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -791,7 +791,7 @@ static int32_t RXTX_LOG_AppWalk(uint32_t from, bool older, app_rflog_entry_t *ou
     return APP_RFLOG_END;
 }
 
-/* The rflog_ctl service (API level 7, APP_RFLOG_* in app_api.h). */
+/* The rflog_ctl service (API level 5, APP_RFLOG_* in app_api.h). */
 int32_t RXTX_LOG_AppCtl(uint8_t op, uint32_t arg, void *out)
 {
     switch (op) {
