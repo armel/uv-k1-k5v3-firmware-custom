@@ -372,7 +372,7 @@ uint8_t SETTINGS_FetchAprsOptions(void);        // APRS_OPT_* flags; 0 without t
 void    SETTINGS_SaveAprsOptions(uint8_t options);
 // The options act only with the APRS service and the overlay apps that show
 // and send its frames (Fusion). Every edition has the three menus all the
-// same: elsewhere (Service) they read N/A and keep their values for Fusion.
+// same: elsewhere they read N/A and keep their values for a compatible build.
 #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 #define APRS_OPTIONS_AVAILABLE 1
 #endif

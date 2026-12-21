@@ -104,7 +104,7 @@
                 "ENABLE_UART_RW_BK_REGS": false,
                 "ENABLE_SWD": false,
                 "VERSION_STRING_1": "v0.22",
-                "VERSION_STRING_2": "v7.1.0"
+                "VERSION_STRING_2": "v8.0.0"
             }
         },
         {
@@ -153,7 +153,7 @@
                 "ENABLE_FEAT_F4HWN_ACTION_PICKER": true,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT": true,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG": true,
-                "ENABLE_FEAT_F4HWN_CPY_CFG": true,
+                "ENABLE_FEAT_F4HWN_CPY_CFG": false,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": true,
@@ -165,24 +165,6 @@
                 "EDITION_STRING": "Fusion",
                 "TARGET": "f4hwn.fusion"
             }
-        },
-        {
-            "name": "Service",
-            "inherits": "Fusion",
-            "cacheVariables": {
-                "ENABLE_AIRCOPY": true,
-                "ENABLE_AIRCOPY_UART": true,
-                "ENABLE_AIRCOPY_FLASH": true,
-                "ENABLE_FEAT_F4HWN_BEAM": true,
-                "ENABLE_FEAT_F4HWN_RESCUE_OPS": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_APPS": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_INFO": false,
-                "ENABLE_FEAT_F4HWN_APRS": false,
-                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
-                "EDITION_STRING": "Service",
-                "TARGET": "f4hwn.service"
-            }
         }
     ],
     "buildPresets": [
@@ -193,10 +175,6 @@
         {
             "name": "Fusion",
             "configurePreset": "Fusion"
-        },
-        {
-            "name": "Service",
-            "configurePreset": "Service"
         }
     ]
 }

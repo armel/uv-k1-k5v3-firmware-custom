@@ -6,18 +6,13 @@ set -euo pipefail
 #   ./compile-firmware.sh [Preset] [CMake options...]
 # Examples:
 #   ./compile-firmware.sh Fusion
-#   ./compile-firmware.sh Transfer
-#   ./compile-firmware.sh FieldOps
-#   ./compile-firmware.sh Labs
 #   ./compile-firmware.sh Fusion -DDEV=ON
-#   ./compile-firmware.sh FieldOps -DENABLE_VOX=OFF
 #   ./compile-firmware.sh All
-#   ./compile-firmware.sh all
 # Default preset: "Fusion"
 # ---------------------------------------------
 
 IMAGE=uvk1-uvk5v3
-RELEASE_PRESETS=(Fusion Service)
+RELEASE_PRESETS=(Fusion)
 FLASH_LIMIT=$((118 * 1024))
 RAM_LIMIT=$((16 * 1024))
 ASSETS_LIMIT=$((16 * 1024))   # firmware asset zone of a slot (MB_ASSET_SLOT_SIZE)
@@ -36,9 +31,9 @@ EXTRA_ARGS=("$@")
 # ---------------------------------------------
 # Validate preset name
 # ---------------------------------------------
-if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|All)$ ]]; then
+if [[ ! "$PRESET" =~ ^(Custom|Fusion|All)$ ]]; then
   echo "❌ Unknown preset: '$PRESET'"
-  echo "Valid presets are: Custom, Fusion, Service, All"
+  echo "Valid presets are: Custom, Fusion, All"
   exit 1
 fi
 

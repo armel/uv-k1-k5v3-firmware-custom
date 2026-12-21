@@ -130,7 +130,7 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_BEAM] = &ACTION_Beam,
 #endif
-/* The action opens the RF Log app: none without overlay apps (Service). */
+/* The action opens the RF Log app: none without overlay apps. */
 #if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_RXTX_LOG] = &ACTION_RxTxLog,
 #endif
@@ -143,7 +143,7 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
-/* The action opens the APRS app: none without overlay apps (Service), where
+/* The action opens the APRS app: none without overlay apps, where
  * the empty entry makes ACTION_IsAvailable() refuse it. */
 #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_APRS] = &ACTION_Aprs,
