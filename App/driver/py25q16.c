@@ -87,6 +87,11 @@ static inline uint32_t BankMap(uint32_t Address)
 }
 #endif
 
+uint32_t PY25Q16_MapAddress(uint32_t Address)
+{
+    return BankMap(Address);
+}
+
 static inline void CS_Assert()
 {
     GPIO_ResetOutputPin(CS_PIN);

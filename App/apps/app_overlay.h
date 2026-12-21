@@ -222,9 +222,11 @@ typedef struct {
  * the editor and by its target, whose settings cannot be changed without it;
  * earlier firmware refuses both with APP_ERR_CAP. */
 #define APP_CAP_CFG_PROXY     0x00000020u
-/* Serial ports (serial_read / serial_write / serial_ctl, API level 3): the
- * USB-C port; serial_ctl tells which ports this firmware has (APP_SERIAL_OK). */
+/* Serial ports (serial_read / serial_write / serial_ctl, API level 3): USB-C
+ * and the K-plug UART; serial_ctl reports which ports are available. */
 #define APP_CAP_SERIAL        0x00000040u
+/* Raw external-Flash service and model-specific sector layout (API level 5). */
+#define APP_CAP_FLASH_RW      0x00000080u
 
 /* Aligned RAM objects; app_overlay.c pins every serialized field offset. */
 typedef struct {

@@ -35,7 +35,7 @@
 #define NAV_REPEAT_MS       120u
 #define DESC_MAX            32u
 
-#define FW_SLOT_FIRST       6u
+#define FW_SLOT_FIRST       7u
 #define FW_SLOT_COUNT       5u
 #define CONFIG_FIRST        (FW_SLOT_FIRST + FW_SLOT_COUNT)
 #define CONFIG_COUNT        4u
@@ -62,6 +62,9 @@
 #define FW_HEADER_VERSION   1u
 #define FW_FLAG_COMMITTED   0x0001u
 #define FW_IMAGE_MAX        0x0001D800u
+
+#define AIRCOPY_WORK_BASE   0x00017000u
+#define AIRCOPY_WORK_SIZE   0x00001000u
 
 #define CONFIG_BASE         0x000C0000u
 #define CONFIG_STRIDE       0x00010000u
@@ -183,6 +186,8 @@ _Static_assert(APP_POOL_HIGH_BASE + APP_POOL_HIGH_PAGES * APP_PAGE_SIZE ==
 _Static_assert(FW_ASSET_REGION_BASE + FW_ASSET_COUNT * FW_ASSET_SLOT_SIZE ==
                SONIC_REGION_BASE,
                "firmware assets must end where Sonic 4K starts");
+_Static_assert(AIRCOPY_WORK_BASE + AIRCOPY_WORK_SIZE == 0x00018000u,
+               "AirCopy workspace must end where the RX/TX log starts");
 _Static_assert(ENTRY_COUNT <= 0xFFu, "entry indices must fit in one byte");
 
 /* State sector verdicts, ordered by preference (also T_STATE indices). */
@@ -232,8 +237,9 @@ static const run_t runs[] = {
     RUN(1u, 1u, 0x010000u, 0x000200u),                          /* CALIBRATION */
     RUN(2u, 3u, 0x010200u, 0x000E00u),                          /* CAL RESERVE */
     RUN(3u, 2u, 0x011000u, 0x001000u),                          /* BOOT LOGO   */
-    RUN(4u, 3u, 0x012000u, 0x006000u),                          /* FREE        */
-    RUN(5u, 4u, 0x018000u, 0x008000u),                          /* RX/TX LOG   */
+    RUN(4u, 3u, 0x012000u, AIRCOPY_WORK_BASE - 0x012000u),      /* FREE        */
+    RUN(5u, 13u, AIRCOPY_WORK_BASE, AIRCOPY_WORK_SIZE),         /* AIRCOPY WORK */
+    RUN(6u, 4u, 0x018000u, 0x008000u),                          /* RX/TX LOG   */
     RUN(FW_SLOT_FIRST, 5u, FW_SLOT_BASE, FW_SLOT_STRIDE),
     RUN(CONFIG_FIRST, 0u, CONFIG_BASE, CONFIG_STRIDE),
     RUN(STATE_FIRST, 6u, STATE_BASE, STATE_SECTOR),
@@ -250,7 +256,7 @@ static const run_t runs[] = {
 /* Entry shown at the top for keys 0..9: 1..9 in flash order, 0 the end. */
 static const uint8_t section_entries[10] = {
     BREAK_ENTRY,                        /* SECURITY REGISTERS, then 1 to 3 */
-    0u, 1u, 3u, 5u,                     /* CONFIG 0, CALIBRATION, LOGO, LOG */
+    0u, 1u, 3u, 6u,                     /* CONFIG 0, CALIBRATION, LOGO, LOG */
     FW_SLOT_FIRST, CONFIG_FIRST, STATE_FIRST, APP_SLOT_FIRST, APP_POOL_HIGH_ENTRY,
 };
 
@@ -541,7 +547,7 @@ static void format_fw_description(uint8_t slot, char *out)
 {
     fw_header_t header;
     if (!read_fw_header(slot, &header)) {
-        asset_text(T_DESC + 6u * T_DESC_STRIDE, out, T_DESC_STRIDE);
+        asset_text(T_DESC + 7u * T_DESC_STRIDE, out, T_DESC_STRIDE);
         return;
     }
     char *tail = copy_printable(out, header.version, 10u);
@@ -556,7 +562,7 @@ static void format_app_description(uint8_t slot, char *out)
 {
     app_header_t header;
     if (!read_app_header(slot, &header)) {
-        asset_text(T_DESC + 8u * T_DESC_STRIDE, out, T_DESC_STRIDE);
+        asset_text(T_DESC + 9u * T_DESC_STRIDE, out, T_DESC_STRIDE);
         return;
     }
     char *tail = copy_printable(out, header.version, 6u);
@@ -662,17 +668,17 @@ static void format_label(uint16_t entry, char *out)
     } else if (entry < CONFIG_FIRST) {
         format_slot((uint8_t)(entry - FW_SLOT_FIRST), true, out);
     } else if (entry < STATE_FIRST) {
-        const uint16_t zone = 6u + entry - CONFIG_FIRST;
+        const uint16_t zone = 7u + entry - CONFIG_FIRST;
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     } else if (entry < APP_SLOT_FIRST) {
-        const uint16_t zone = 10u + entry - STATE_FIRST;
+        const uint16_t zone = 11u + entry - STATE_FIRST;
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     } else if (entry < APP_POOL_TAIL) {
         format_slot((uint8_t)(entry - APP_SLOT_FIRST), false, out);
     } else {
         /* the pool's pages 96..127, FREE, APRS LOG, its pages 128..191, then
          * past them; the break has no label */
-        const uint16_t zone = 12u + entry - APP_POOL_TAIL - (entry > BREAK_ENTRY);
+        const uint16_t zone = 13u + entry - APP_POOL_TAIL - (entry > BREAK_ENTRY);
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     }
 }
@@ -686,7 +692,7 @@ static void format_description(uint16_t entry, char *out)
         format_fw_description((uint8_t)(entry - FW_SLOT_FIRST), out);
         return;
     } else if (entry < STATE_FIRST) {
-        description = 7u;
+        description = 8u;
     } else if (entry < APP_SLOT_FIRST) {
         format_state_description((uint8_t)(entry - STATE_FIRST), out);
         return;
@@ -694,17 +700,17 @@ static void format_description(uint16_t entry, char *out)
         format_app_description((uint8_t)(entry - APP_SLOT_FIRST), out);
         return;
     } else if (entry == APP_POOL_TAIL) {
-        description = 13u;
+        description = 14u;
     } else if (entry == APP_FREE_ENTRY) {
         description = 4u;
     } else if (entry == APRS_LOG_ENTRY) {
-        description = 9u;
-    } else if (entry == APP_POOL_HIGH_ENTRY) {
-        description = 14u;
-    } else if (entry < SONIC_FIRST) {
         description = 10u;
-    } else if (entry == SONIC_FIRST) {
+    } else if (entry == APP_POOL_HIGH_ENTRY) {
+        description = 15u;
+    } else if (entry < SONIC_FIRST) {
         description = 11u;
+    } else if (entry == SONIC_FIRST) {
+        description = 12u;
     } else {
         /* "37 bytes written", or "Blank, all bytes FF" */
         const uint16_t used = g.sec_used[entry - SEC_FIRST];
@@ -712,7 +718,7 @@ static void format_description(uint16_t entry, char *out)
             asset_text(T_SEC_USED, put_u32(out, used), T_SEC_USED_LEN);
             return;
         }
-        description = 12u;
+        description = 13u;
     }
     asset_text(T_DESC + description * T_DESC_STRIDE, out, T_DESC_STRIDE);
 }

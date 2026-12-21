@@ -210,6 +210,14 @@ typedef union
     uint16_t VCP_ReadIndex;   /* also read by overlay apps (app_overlay.c) */
 #endif
 
+#if defined(ENABLE_UART) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void UART_DiscardInput(void)
+{
+    gUART_WriteIndex = sizeof(UART_DMA_Buffer) -
+                       LL_DMA_GetDataLength(DMA1, DMA_CHANNEL);
+}
+#endif
+
 // static bool     bIsEncrypted = true;
 #define bIsEncrypted true
 

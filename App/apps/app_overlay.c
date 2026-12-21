@@ -68,10 +68,15 @@
 #include "version.h"
 #include "stack_usage.h"
 #endif
-#ifdef ENABLE_USB
+#if defined(ENABLE_USB) || defined(ENABLE_UART)
 #define APP_SERIAL 1
 #include "app/uart.h"
+#endif
+#ifdef ENABLE_USB
 #include "driver/vcp.h"
+#endif
+#ifdef ENABLE_UART
+#include "driver/uart.h"
 #endif
 
 _Static_assert(sizeof(app_header_t) == 64u && _Alignof(app_header_t) == 4u,
@@ -146,11 +151,17 @@ enum {
 #ifdef APP_SERIAL
                        | APP_CAP_SERIAL
 #endif
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+                       | APP_CAP_FLASH_RW
+#endif
 };
 
 /* Keep the small zero-initialized state together so callbacks can address it
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
 #define APP_SHORTCUT_COUNT 8u   /* positions used by app_shortcut_index() */
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+#define APP_FLASH_OWN_WORDS ((APP_POOL_PAGES + 31u) / 32u)
+#endif
 
 static struct {
     uint16_t asset_size;
@@ -185,12 +196,13 @@ static struct {
     bool    journal_pending;
     uint8_t slot_revision; /* past them: the 7th shortcut position took a byte */
 #ifdef APP_SERIAL
-    /* USB serial port: the receive total at the app's read position, the
-     * events serial_ctl has not reported yet, the host configuration count it
-     * last saw, whether the app used the port. */
+    /* Exclusive modal serial ownership: USB counters or the K-plug DMA cursor. */
     uint32_t serial_read_total;
+    uint32_t serial_baud;
     uint8_t  serial_evt;
     uint8_t  serial_enum;
+    uint8_t  serial_port;
+    uint8_t  serial_uart_read;
     bool     serial_used;
 #endif
     uint16_t journal_off;  /* next free byte of the journal */
@@ -217,6 +229,10 @@ static struct {
      * write would reuse. */
     bool     my_call_pending;
     char     my_call_buf[SETTINGS_MY_CALL_LEN + 1];
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+    /* Capture the running app's physical pool pages before it may clone Flash. */
+    uint32_t flash_owned[APP_FLASH_OWN_WORDS];
+#endif
 } app_state;
 _Static_assert(offsetof(__typeof__(app_state), handoff_buf) ==
                offsetof(__typeof__(app_state), handoff_from) + 1u,
@@ -239,6 +255,9 @@ static void app_backlight_update(void)
 }
 
 static void app_journal_config(void);
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+static int32_t app_journal_disarm(void);
+#endif
 
 static uint8_t app_get_key(void)
 {
@@ -296,23 +315,15 @@ static void app_viewer_update(void)
 
 #ifdef APP_SERIAL
 /* ---- API level 3: serial ports ----
- * USB only for now: APP_SERIAL_KPLUG reports no port (serial_ctl 0).  The
- * first call drops what the main loop left unread, takes the current USB
- * counters as the reference and holds the K5Viewer lock until the app returns
- * (K5VIEWER_LOCK_HELD: the countdown CHIRP uses, frozen), so K5Viewer neither
- * reads the app's bytes as viewer commands nor mixes screen frames into the
- * app's stream, however rarely the app polls the port. */
-#define APP_SERIAL_WRITE_CYC (48000000u / 20u)   /* 50 ms for the host to take a write */
-
+ * USB keeps its existing CDC ownership. APP_SERIAL_KPLUG borrows the normal
+ * USART1/PA9-PA10 DMA ring while the modal app owns the foreground, restores
+ * 38400 baud on return and discards any incomplete application frame. */
+#ifdef ENABLE_USB
+#define APP_SERIAL_WRITE_CYC (48000000u / 20u)
 _Static_assert(sizeof(VCP_RxBuf) == 256u, "the ring indexes wrap as uint8_t");
-
 static uint32_t app_cycles_raw(void);
 
-/* Drop the unread bytes and take the receive total at the new read position,
- * with the USB interrupt held off: a packet stored in between would otherwise
- * be counted on the wrong side.  The ISR may leave the write index at the ring
- * size before wrapping it, hence uint8_t. */
-static void app_serial_flush(void)
+static void app_serial_usb_flush(void)
 {
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
@@ -320,49 +331,100 @@ static void app_serial_flush(void)
     app_state.serial_read_total = cdc_acm_rx_total;
     __set_PRIMASK(primask);
 }
-
-static bool app_serial_claim(uint8_t port)
-{
-    if (port != APP_SERIAL_USB)
-        return false;
-    if (!app_state.serial_used) {
-        app_state.serial_used = true;
-        app_serial_flush();
-        app_state.serial_enum = cdc_acm_config_count;
-#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
-        gUART_LockK5Viewer = K5VIEWER_LOCK_HELD;
 #endif
+
+static bool app_serial_claim(uint8_t port, uint32_t baud)
+{
+    if (app_state.serial_used) {
+        if (app_state.serial_port != port)
+            return false;
+#ifdef ENABLE_UART
+        if (port == APP_SERIAL_KPLUG && baud != 0u &&
+            baud != app_state.serial_baud) {
+            if (!UART_SetBaudRate(baud))
+                return false;
+            app_state.serial_baud = baud;
+        }
+#endif
+        return true;
     }
+
+    if (port == APP_SERIAL_USB) {
+#ifdef ENABLE_USB
+        app_serial_usb_flush();
+        app_state.serial_enum = cdc_acm_config_count;
+#else
+        return false;
+#endif
+    } else if (port == APP_SERIAL_KPLUG) {
+#ifdef ENABLE_UART
+        app_state.serial_uart_read = UART_RxWriteIndex();
+        app_state.serial_baud = baud != 0u ? baud : 38400u;
+        if (!UART_SetBaudRate(app_state.serial_baud))
+            return false;
+#else
+        return false;
+#endif
+    } else {
+        return false;
+    }
+
+    app_state.serial_port = port;
+    app_state.serial_used = true;
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
+    gUART_LockK5Viewer = K5VIEWER_LOCK_HELD;
+#endif
     return true;
 }
 
 static uint16_t app_serial_read(uint8_t port, void *buf, uint16_t len)
 {
-    if (!app_serial_claim(port))
-        return 0;
-    /* 256 bytes or more since the app's position: the ISR lapped it. */
+    if (!app_serial_claim(port, 0u))
+        return 0u;
+#ifdef ENABLE_UART
+    if (port == APP_SERIAL_KPLUG) {
+        const uint8_t w = UART_RxWriteIndex();
+        __COMPILER_BARRIER();
+        uint8_t r = app_state.serial_uart_read;
+        uint8_t *p = buf;
+        uint16_t n = 0u;
+        while (n < len && r != w)
+            p[n++] = UART_DMA_Buffer[r++];
+        app_state.serial_uart_read = r;
+        return n;
+    }
+#endif
+#ifdef ENABLE_USB
     const uint32_t total = cdc_acm_rx_total;
     if (total - app_state.serial_read_total >= sizeof(VCP_RxBuf)) {
-        app_serial_flush();
+        app_serial_usb_flush();
         app_state.serial_evt |= APP_SERIAL_LOST;
     }
-    /* From the command parser's own read index, so the bytes an app consumed
-     * are never parsed as commands once the main loop resumes. */
     const uint8_t w = (uint8_t)VCP_RxBufPointer;
-    __COMPILER_BARRIER();   // ISR-filled ring: read the bytes after w
+    __COMPILER_BARRIER();
     uint8_t r = (uint8_t)VCP_ReadIndex;
     uint8_t *p = buf;
-    uint16_t n = 0;
+    uint16_t n = 0u;
     while (n < len && r != w)
         p[n++] = VCP_RxBuf[r++];
     VCP_ReadIndex = r;
     app_state.serial_read_total += n;
     return n;
+#else
+    return 0u;
+#endif
 }
 
 static bool app_serial_write(uint8_t port, const void *buf, uint16_t len)
 {
-    if (!app_serial_claim(port) || !dtr_enable)
+    if (!app_serial_claim(port, 0u))
+        return false;
+#ifdef ENABLE_UART
+    if (port == APP_SERIAL_KPLUG)
+        return UART_SendChecked(buf, len);
+#endif
+#ifdef ENABLE_USB
+    if (!dtr_enable)
         return false;
     if (!len)
         return true;
@@ -376,16 +438,21 @@ static bool app_serial_write(uint8_t port, const void *buf, uint16_t len)
 timeout:
     cdc_acm_cancel_send();
     app_state.serial_evt |= APP_SERIAL_TIMEOUT;
+#endif
     return false;
 }
 
 static uint8_t app_serial_ctl(uint8_t port, uint32_t baud)
 {
-    (void)baud;
-    if (!app_serial_claim(port))
-        return 0;
+    if (!app_serial_claim(port, baud))
+        return 0u;
     uint8_t st = APP_SERIAL_OK | app_state.serial_evt;
-    app_state.serial_evt = 0;
+    app_state.serial_evt = 0u;
+#ifdef ENABLE_UART
+    if (port == APP_SERIAL_KPLUG)
+        return st;
+#endif
+#ifdef ENABLE_USB
     if (dtr_enable)
         st |= APP_SERIAL_HOST;
     const uint8_t c = cdc_acm_config_count;
@@ -393,6 +460,7 @@ static uint8_t app_serial_ctl(uint8_t port, uint32_t baud)
         app_state.serial_enum = c;
         st |= APP_SERIAL_ENUM;
     }
+#endif
     return st;
 }
 
@@ -402,13 +470,157 @@ static void app_serial_release(void)
 {
     if (!app_state.serial_used)
         return;
+    const uint8_t port = app_state.serial_port;
     app_state.serial_used = false;
-    app_state.serial_evt  = 0;
-    app_serial_flush();
+    app_state.serial_evt = 0u;
+    app_state.serial_baud = 0u;
+#ifdef ENABLE_UART
+    if (port == APP_SERIAL_KPLUG) {
+        (void)UART_SetBaudRate(38400u);
+        UART_DiscardInput();
+    }
+#endif
+#ifdef ENABLE_USB
+    if (port == APP_SERIAL_USB)
+        app_serial_usb_flush();
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
-    VCP_K5ViewerSync();
+    if (port == APP_SERIAL_USB)
+        VCP_K5ViewerSync();
+#endif
+#endif
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
+#ifdef ENABLE_UART
+    if (port == APP_SERIAL_KPLUG)
+        UART_K5ViewerDiscardInput();
+#endif
     gUART_LockK5Viewer = 0;
 #endif
+}
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+/* One free K1 sector immediately before the RX/TX log. The active service app
+ * may use it as erase/program staging, while a full clone preserves it. */
+#define APP_FLASH_SCRATCH_BASE MB_APP_PATCH_SCRATCH_BASE
+_Static_assert(PY25Q16_TOTAL_SIZE <= APP_FLASH_MAX_SIZE &&
+               APP_FLASH_SECTOR_SIZE == PY25Q16_SECTOR_SIZE &&
+               APP_FLASH_CHUNK_MAX >= PY25Q16_RAW_CHUNK_SIZE,
+               "overlay Flash ABI must match the K1 physical device");
+_Static_assert(APP_FLASH_SCRATCH_BASE + APP_FLASH_SECTOR_SIZE == 0x00018000u &&
+               APP_FLASH_SCRATCH_BASE > PY25Q16_CALIBRATION_SECTOR_BASE,
+               "AirCopy scratch sector overlaps a K1 reserved area");
+
+static bool app_flash_range_ok(uint32_t address, uint32_t size)
+{
+    return address <= PY25Q16_TOTAL_SIZE &&
+           size <= PY25Q16_TOTAL_SIZE - address;
+}
+
+static bool app_flash_owned_sector(uint32_t address)
+{
+    if ((address & (APP_FLASH_SECTOR_SIZE - 1u)) != 0u)
+        return false;
+    uint32_t page;
+    if (address >= APP_POOL_LOW_BASE &&
+        address < APP_POOL_LOW_BASE + APP_POOL_LOW_PAGES * APP_FLASH_SECTOR_SIZE) {
+        page = (address - APP_POOL_LOW_BASE) / APP_FLASH_SECTOR_SIZE;
+    } else if (address >= APP_POOL_HIGH_BASE && address < APP_POOL_HIGH_TOP) {
+        page = APP_POOL_LOW_PAGES - 1u +
+               (APP_POOL_HIGH_TOP - address) / APP_FLASH_SECTOR_SIZE;
+    } else {
+        return false;
+    }
+    return (app_state.flash_owned[page / 32u] & (1u << (page % 32u))) != 0u;
+}
+
+static void app_flash_remember_app(uint8_t slot, const app_map_t *map)
+{
+    memset(app_state.flash_owned, 0, sizeof(app_state.flash_owned));
+    app_state.flash_owned[slot / 32u] |= 1u << (slot % 32u);
+    for (uint8_t i = 0u; i < map->count; i++)
+        app_state.flash_owned[map->page[i] / 32u] |=
+            1u << (map->page[i] % 32u);
+}
+
+static int32_t app_flash_sector_flags(uint32_t address)
+{
+    int32_t flags = APP_FLASH_OK;
+    if (address == PY25Q16_CALIBRATION_SECTOR_BASE ||
+        address == APP_FLASH_SCRATCH_BASE)
+        flags |= APP_FLASH_SECTOR_PRESERVE;
+    if (app_flash_owned_sector(address))
+        flags |= APP_FLASH_SECTOR_APP;
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    if (address >= MB_ASSET_REGION_BASE)
+        flags |= APP_FLASH_SECTOR_UI_ASSET;
+#endif
+    return flags;
+}
+
+static bool app_flash_protected_touched(uint32_t address, uint32_t size)
+{
+    const uint32_t end = address + size;
+    const bool calibration =
+        address < PY25Q16_CALIBRATION_SECTOR_BASE + APP_FLASH_SECTOR_SIZE &&
+        end > PY25Q16_CALIBRATION_SECTOR_BASE;
+    const uint32_t first = address & ~(APP_FLASH_SECTOR_SIZE - 1u);
+    const uint32_t last = (end - 1u) & ~(APP_FLASH_SECTOR_SIZE - 1u);
+    const bool running_app = app_state.app_running &&
+        (app_flash_owned_sector(first) || app_flash_owned_sector(last));
+    return calibration || running_app;
+}
+
+static int32_t app_flash_ctl(uint8_t op, uint32_t address, void *buffer,
+                             uint16_t size)
+{
+    if (op == APP_FLASH_INFO) {
+        if (buffer == NULL || size < sizeof(app_flash_info_t))
+            return APP_FLASH_ERROR;
+        app_flash_info_t *info = buffer;
+        info->size = PY25Q16_TOTAL_SIZE;
+        info->bank_base = PY25Q16_MapAddress(0u);
+        info->scratch_base = APP_FLASH_SCRATCH_BASE;
+        info->sector_size = APP_FLASH_SECTOR_SIZE;
+        info->chunk_max = APP_FLASH_CHUNK_MAX;
+        return APP_FLASH_OK;
+    }
+    if (op == APP_FLASH_DISARM_RESUME) {
+        if (address != 0u || buffer != NULL || size != 0u)
+            return APP_FLASH_ERROR;
+        return app_journal_disarm();
+    }
+    if (op == APP_FLASH_SECTOR_FLAGS) {
+        if (buffer != NULL || size != 0u ||
+            !app_flash_range_ok(address, APP_FLASH_SECTOR_SIZE) ||
+            (address & (APP_FLASH_SECTOR_SIZE - 1u)) != 0u)
+            return APP_FLASH_ERROR;
+        return app_flash_sector_flags(address);
+    }
+    if (op == APP_FLASH_RESTART) {
+        if (address != 0u || buffer != NULL || size != 0u)
+            return APP_FLASH_ERROR;
+        NVIC_SystemReset();
+    }
+    if (op == APP_FLASH_ERASE) {
+        if (size != 0u || (address & (APP_FLASH_SECTOR_SIZE - 1u)) != 0u ||
+            !app_flash_range_ok(address, APP_FLASH_SECTOR_SIZE) ||
+            app_flash_protected_touched(address, APP_FLASH_SECTOR_SIZE))
+            return APP_FLASH_ERROR;
+        PY25Q16_SectorErasePhysical(address);
+        return APP_FLASH_OK;
+    }
+    if (buffer == NULL || size == 0u || size > APP_FLASH_CHUNK_MAX ||
+        !app_flash_range_ok(address, size))
+        return APP_FLASH_ERROR;
+    if (op == APP_FLASH_READ) {
+        PY25Q16_ReadBufferPhysical(address, buffer, size);
+        return APP_FLASH_OK;
+    }
+    if (op == APP_FLASH_PROGRAM && !app_flash_protected_touched(address, size)) {
+        PY25Q16_WriteBufferPhysical(address, buffer, size);
+        return APP_FLASH_OK;
+    }
+    return APP_FLASH_ERROR;
 }
 #endif
 
@@ -668,10 +880,57 @@ static int app_mr_read(uint16_t ch, app_mr_channel_t *out)
     return list <= APP_MR_EVERY ? list : 0;
 }
 
+static int app_mr_read_full(uint16_t ch, app_beam_channel_t *out)
+{
+    if (!IS_MR_CHANNEL(ch))
+        return APP_MR_INVALID;
+
+    const ChannelAttributes_t *const att = MR_GetChannelAttributes(ch);
+    if (att == NULL || att->band > BAND7_470MHz)
+        return APP_MR_INVALID;
+
+    ChannelScanDisplayInfo_t info;
+    if (!SETTINGS_FetchChannelScanDisplayInfo(ch, &info))
+        return APP_MR_INVALID;
+
+    const uint8_t list = att->scanlist <= APP_MR_EVERY ? att->scanlist : 0u;
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+        out->rx_frequency           = info.rx.Frequency;
+        out->tx_offset_frequency    = info.offset;
+        out->rx_code                = info.rx.Code;
+        out->tx_code                = info.tx.Code;
+        out->rx_codetype            = (uint8_t)info.rx.CodeType;
+        out->tx_codetype            = (uint8_t)info.tx.CodeType;
+        out->modulation             = (uint8_t)info.modulation;
+        out->tx_offset_direction    = info.txOffsetFrequencyDirection;
+        out->tx_lock                = info.txLock;
+        out->busy_channel_lock      = info.busyChannelLock;
+        out->output_power           = info.outputPower;
+        out->channel_bandwidth      = info.channelBandwidth;
+        out->frequency_reverse      = info.frequencyReverse;
+        out->dtmf_ptt_id_mode       = (uint8_t)info.dtmfPttIdTxMode;
+#ifdef ENABLE_DTMF_CALLING
+        out->dtmf_decoding_enable   = info.dtmfDecodingEnable;
+#endif
+        out->step_setting           = (uint8_t)info.stepSetting;
+        out->band                   = att->band;
+        out->scanlist               = list;
+        out->compander              = att->compander;
+        SETTINGS_FetchChannelName(out->name, ch);
+    }
+
+    return list;
+}
+
 static int app_mr(uint8_t op, uint16_t index, void *out)
 {
     if (op == APP_MR_READ) {
         return app_mr_read(index, out);
+    }
+
+    if (op == APP_MR_READ_FULL) {
+        return app_mr_read_full(index, out);
     }
 
     if (op == APP_MR_LIST_NAME) {
@@ -1057,6 +1316,18 @@ static void app_journal_write(uint8_t slot, const uint8_t *data, uint8_t len,
     PY25Q16_Security(PY25Q16_SEC_PROGRAM, APP_JOURNAL_BASE + app_state.journal_off, rec, size);
     app_state.journal_off += size;
 }
+
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+/* A full clone may replace the header page that names the running app. Do not
+ * leave a resume record pointing at whatever the copied image puts there. */
+static int32_t app_journal_disarm(void)
+{
+    app_state.journal_pending = false;
+    if (app_state.journal_ready)
+        app_journal_write(APP_JOURNAL_IDLE, app_state.cfg_buf, 0u, 0u, false);
+    return APP_FLASH_OK;
+}
+#endif
 
 /* Log the staged config unless the last one logged is too recent. Called by
  * every get_key: nothing else runs while no config waits. Never while the PA
@@ -2292,6 +2563,9 @@ static const app_api_t app_api = {
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     .rflog_ctl           = RXTX_LOG_AppCtl,
 #endif
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+    .flash_ctl           = app_flash_ctl,
+#endif
 };
 
 /* Hand-off guards: a chain of apps that hand off to each other for ever (a
@@ -2410,6 +2684,12 @@ static uint8_t app_launch(uint8_t slot)
     bool ok = app_map_read(slot, (app_map_t *)ws) &&
               ((const app_map_t *)ws)->count == code_sectors +
                   app_asset_sectors(h.asset_size) + APP_LOG_SECTORS(h.flags);
+#ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
+    if (ok)
+        app_flash_remember_app(slot, (const app_map_t *)ws);
+    else
+        memset(app_state.flash_owned, 0, sizeof(app_state.flash_owned));
+#endif
     if (ok && h.asset_size) {
         const uint32_t n = h.asset_size < APP_ASSET_MAX ? h.asset_size : APP_ASSET_MAX;
         uint32_t crc;

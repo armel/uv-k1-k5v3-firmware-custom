@@ -84,6 +84,7 @@ CAPABILITIES = {
     "sysinfo": cdefine("app_overlay.h", "APP_CAP_SYSINFO"),
     "cfgproxy": cdefine("app_overlay.h", "APP_CAP_CFG_PROXY"),
     "serial": cdefine("app_overlay.h", "APP_CAP_SERIAL"),
+    "flashrw": cdefine("app_overlay.h", "APP_CAP_FLASH_RW"),
 }
 
 def field(s: str, n: int) -> bytes:

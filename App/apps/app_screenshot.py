@@ -571,10 +571,36 @@ class Emu:
         elif name == "mr":
             op, index, out = self.r(0), self.r(1), self.r(2)
             chans, lists = sc.get("channels", []), sc.get("lists", [])
-            if op == 0 and index < len(chans):        # APP_MR_READ
-                freq, label, scan = chans[index]
+            if op in (0, 3) and index < len(chans):   # APP_MR_READ / APP_MR_READ_FULL
+                channel = chans[index]
+                freq, label, scan = channel[:3]
+                settings = channel[3] if len(channel) > 3 else {}
                 if out:
-                    u.mem_write(out, struct.pack("<I", freq) + label.encode()[:10].ljust(12, b"\0"))
+                    if op == 0:
+                        data = struct.pack("<I", freq) + label.encode()[:10].ljust(12, b"\0")
+                    else:
+                        data = bytearray(44)
+                        struct.pack_into("<II", data, 0, freq, settings.get("offset", 0))
+                        data[8] = settings.get("rx_code", 0)
+                        data[9] = settings.get("tx_code", 0)
+                        data[10] = settings.get("rx_codetype", 0)
+                        data[11] = settings.get("tx_codetype", 0)
+                        data[12] = settings.get("modulation", 0)
+                        data[13] = settings.get("offset_direction", 0)
+                        data[14] = settings.get("tx_lock", 0)
+                        data[15] = settings.get("busy_channel_lock", 0)
+                        data[16] = settings.get("output_power", 0)
+                        data[17] = settings.get("bandwidth", 0)
+                        data[18] = settings.get("reverse", 0)
+                        data[19] = settings.get("dtmf_ptt_id", 0)
+                        data[20] = settings.get("dtmf_decode", 0)
+                        data[21] = settings.get("step", 0)
+                        data[22] = settings.get("scrambler", 0)
+                        data[23] = settings.get("band", 0)
+                        data[24] = scan
+                        data[25] = settings.get("compander", 0)
+                        data[26:42] = label.encode()[:15].ljust(16, b"\0")
+                    u.mem_write(out, bytes(data))
                 self.ret(scan)
             elif op == 1 and 1 <= index <= len(lists):  # APP_MR_LIST_NAME
                 label = lists[index - 1].encode()[:4]

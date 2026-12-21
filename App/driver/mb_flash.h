@@ -171,6 +171,7 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x000000  bank 0 config  (channels/settings)      ] per-bank             */
 /*   0x010000  calibration (512 B)                     ] shared               */
 /*   0x011000  boot logo (4 KiB)                       ] shared               */
+/*   0x017000  AirCopy transaction workspace (4 KiB)   ] shared, preserved    */
 /*   0x018000  RX/TX log (32 KiB)                      ] shared               */
 /*   0x020000  slot 0 firmware  (BACKUP, 128 KiB)      ] firmware-managed     */
 /*   0x040000  slot 1 firmware  (128 KiB)              ]                      */
@@ -199,6 +200,8 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 #define MB_BANK1_EXT_BASE       0x000C0000u     /* banks 1..4, right after slot 4   */
 #define MB_STATE_A_BASE         0x00100000u     /* redundant marker sector A        */
 #define MB_STATE_B_BASE         0x00101000u     /* redundant marker sector B        */
+/* Cache-safe 4 KiB transaction workspace for overlay service applications. */
+#define MB_APP_PATCH_SCRATCH_BASE 0x00017000u
 
 /* Active-state marker: two alternating external-flash sectors, never banked,
  * outside the EEPROM logical map. A new record is verified in the inactive

@@ -113,7 +113,7 @@ void UART_Init(void)
     LL_USART_TransmitData8(USARTx, 0);
 }
 
-#ifdef ENABLE_AIRCOPY_UART
+#if defined(ENABLE_AIRCOPY_UART) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 bool UART_SetBaudRate(uint32_t BaudRate)
 {
     uint32_t timeout = UART_TX_TIMEOUT_ITERATIONS;
@@ -139,6 +139,31 @@ bool UART_SetBaudRate(uint32_t BaudRate)
 #endif
     LL_USART_Enable(USARTx);
     return true;
+}
+#endif
+
+#if defined(ENABLE_UART) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+uint8_t UART_RxWriteIndex(void)
+{
+    return (uint8_t)(sizeof(UART_DMA_Buffer) -
+                     LL_DMA_GetDataLength(DMA1, DMA_CHANNEL));
+}
+
+bool UART_SendChecked(const void *pBuffer, uint16_t Size)
+{
+    const uint8_t *data = pBuffer;
+    while (Size--) {
+        uint32_t timeout = UART_TX_TIMEOUT_ITERATIONS;
+        while (!LL_USART_IsActiveFlag_TXE(USARTx) && timeout > 0u)
+            timeout--;
+        if (timeout == 0u)
+            return false;
+        LL_USART_TransmitData8(USARTx, *data++);
+    }
+    uint32_t timeout = UART_TX_TIMEOUT_ITERATIONS;
+    while (!LL_USART_IsActiveFlag_TC(USARTx) && timeout > 0u)
+        timeout--;
+    return timeout != 0u;
 }
 #endif
 
@@ -181,10 +206,17 @@ void UART_LogSend(const void *pBuffer, uint32_t Size)
 }
 
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
-    bool UART_IsCableConnected(void) {
-        static uint8_t     read_ptr = 0;
-        static ParseState_t state;
+    static uint8_t UART_K5ViewerReadIndex;
+    static ParseState_t UART_K5ViewerState;
 
+    void UART_K5ViewerDiscardInput(void)
+    {
+        UART_K5ViewerReadIndex = (uint8_t)(sizeof(UART_DMA_Buffer) -
+                                 LL_DMA_GetDataLength(DMA1, DMA_CHANNEL));
+        memset(&UART_K5ViewerState, 0, sizeof(UART_K5ViewerState));
+    }
+
+    bool UART_IsCableConnected(void) {
         bool connected = false;
 
         // DMA write position: NbData counts DOWN from 256
@@ -193,13 +225,14 @@ void UART_LogSend(const void *pBuffer, uint32_t Size)
         __COMPILER_BARRIER();   // DMA-filled ring: read the bytes after write_ptr
 
         uint8_t processed = 0;
-        while (read_ptr != write_ptr && processed < sizeof(UART_DMA_Buffer))
+        while (UART_K5ViewerReadIndex != write_ptr &&
+               processed < sizeof(UART_DMA_Buffer))
         {
-            uint8_t b = UART_DMA_Buffer[read_ptr++];
-            // read_ptr wraps naturally at 256 since it's uint8_t
+            uint8_t b = UART_DMA_Buffer[UART_K5ViewerReadIndex++];
+            // The index wraps naturally at 256 since it is uint8_t.
             processed++;
 
-            if(KEYBOARD_ProcessProtocolByte(&state, b))
+            if(KEYBOARD_ProcessProtocolByte(&UART_K5ViewerState, b))
                 connected = true;
         }
 
