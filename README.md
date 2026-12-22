@@ -168,13 +168,13 @@ first assets) and as many pages as its code, its further assets and its record
 log need, up to 96 apps, with no fixed slot size and nothing to defragment.
 Each app is loaded into a dedicated 4 KiB RAM overlay only while it is running,
 while larger read-only assets such as text, fonts, bitmaps and lookup tables
-remain in external Flash. A paged app (Spectrum, Sonde, APRS) keeps more code
-in its pages and loads it part by part.
+remain in external Flash. A paged app (Spectrum, Sonde, APRS, Bad Apple)
+keeps more code or data in its pages and loads it part by part.
 
 The current app collection includes:
 
-- radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum,
-  Spectrum3D and ToneCall,
+- radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, PMR446,
+  Spectrum, Spectrum3D and ToneCall,
 - digital and signal apps: ACARS RX, AIS RX, ATIS RX, DSC RX, APRS (RX, TX,
   messages, station editor and DIGI in one paged app), KISS TNC, CW Decode,
   CW Keyer, CW Mem, CW Mem Edit, CW QSO Auto, CW Trainer, CW USB, SSTV,
@@ -182,8 +182,8 @@ The current app collection includes:
   Sonde M20, Sonde MRZ, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
 - tools and diagnostics: AirCopy, ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
   RF Log (the RX/TX log, below), System Info and Flash Map,
-- games and demos: Breakout, Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll,
-  Snake, Sokoban, Space Impact and Tetris.
+- games and demos: Bad Apple (the whole film, in one paged app), Breakout,
+  Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll, Snake, Sokoban, Space Impact and Tetris.
 
 The APRS app gathers the former APRS RX, APRS TX, APRS Edit and APRS DIGI apps
 in one paged app (`App/apps/aprs/README.md`). Its RX screen receives AX.25 UI
