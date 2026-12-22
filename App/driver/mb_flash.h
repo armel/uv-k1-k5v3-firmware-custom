@@ -93,9 +93,14 @@ enum {
  * bitwise CRC loops in the MCU flash. */
 uint32_t MB_Crc32Bytes(const uint8_t *data, uint32_t len);
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 /* CRC-32 (zlib) over a physical external-flash range. */
 uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc);
+/* The same, continued: *crc is the CRC of the bytes before the range (0 for
+ * none) on entry, that of the bytes up to its end on return, unchanged on an
+ * error, like zlib.crc32(data, crc). */
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc);
 #endif
 
 /* Multi-slot API used by the boot selector. Validation always covers the full
@@ -166,6 +171,7 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x000000  bank 0 config  (channels/settings)      ] per-bank             */
 /*   0x010000  calibration (512 B)                     ] shared               */
 /*   0x011000  boot logo (4 KiB)                       ] shared               */
+/*   0x017000  AirCopy transaction workspace (4 KiB)   ] shared, preserved    */
 /*   0x018000  RX/TX log (32 KiB)                      ] shared               */
 /*   0x020000  slot 0 firmware  (BACKUP, 128 KiB)      ] firmware-managed     */
 /*   0x040000  slot 1 firmware  (128 KiB)              ]                      */
@@ -178,7 +184,10 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x0F0000  bank 4 config  (64 KiB)                 ]                      */
 /*   0x100000  multiboot state A (4 KiB marker)        ] shared               */
 /*   0x101000  multiboot state B (4 KiB marker)        ] redundant            */
-/*   0x102000  overlay apps + expansion reserve (100 slots max)               */
+/*   0x102000  app pool, low region: pages 0-127 of 4 KiB (app_overlay.h)     */
+/*   0x182000  free (24 KiB)                                                  */
+/*   0x188000  APRS RX log (8 KiB, app/aprs.c)                                */
+/*   0x18A000  app pool, high region: pages 128-191, numbered downward        */
 /*   0x1CA000  firmware assets, 16 KiB per firmware slot (5 x 16 KiB)         */
 /*   0x1DE000  Sonic 4K interoperability reserve through 0x1FFFFF (136 KiB)    */
 /*                                                                            */
@@ -191,6 +200,8 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 #define MB_BANK1_EXT_BASE       0x000C0000u     /* banks 1..4, right after slot 4   */
 #define MB_STATE_A_BASE         0x00100000u     /* redundant marker sector A        */
 #define MB_STATE_B_BASE         0x00101000u     /* redundant marker sector B        */
+/* Cache-safe 4 KiB transaction workspace for overlay service applications. */
+#define MB_APP_PATCH_SCRATCH_BASE 0x00017000u
 
 /* Active-state marker: two alternating external-flash sectors, never banked,
  * outside the EEPROM logical map. A new record is verified in the inactive
@@ -254,12 +265,18 @@ uint8_t MB_SetActiveBank(uint8_t bank);
  * External flash only, never brick-critical. */
 uint8_t MB_BankErase(uint8_t bank);
 
+/* Copy a whole config bank onto another (CpyCfg): erase the destination, copy
+ * it page by page (erased pages are skipped), then compare both CRC-32s.
+ * External flash only, never brick-critical; the caller refuses the active
+ * bank as destination and saves pending settings first. progress may be NULL. */
+typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress);
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */
 /* -------------------------------------------------------------------------- */
-
-/* Progress callback for the (slow) slot-0 self-backup; may be NULL. */
-typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
 
 /* Does the running internal firmware carry the DECLARED identity of `slot`
  * (CRC32 over image_size == the slot header's image_crc32)? This checks the

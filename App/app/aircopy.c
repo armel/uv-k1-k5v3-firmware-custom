@@ -197,12 +197,18 @@ static uint16_t AIRCOPY_GetBlockOffset(uint16_t block)
 
     if (map == AIRCOPY_NUM_BANKS)
     {
-        // Settings: 6 blocks at 0xA000, 2 at 0x880E and 4 at 0x9000.
+        // Settings: 6 blocks at 0xA000, 2 at 0x880E, 4 at 0x9000, then the
+        // block at 0xA180: the APRS options (0xA18E..0xA18F), MyCall
+        // (0xA190..0xA199) and RfLog (0xA19A..0xA19B), at the UV-K10 Pro's
+        // addresses. Its holes (0xA180..0xA18D, 0xA19C on) read as 0xFF and
+        // are never written.
         if (block < 6u)
             return 0xA000u + block * AIRCOPY_BLOCK_SIZE;
         if (block < 8u)
             return 0x880Eu + (block - 6u) * AIRCOPY_BLOCK_SIZE;
-        return 0x9000u + (block - 8u) * AIRCOPY_BLOCK_SIZE;
+        if (block < 12u)
+            return 0x9000u + (block - 8u) * AIRCOPY_BLOCK_SIZE;
+        return 0xA180u;
     }
 
     // A bank contains 32 frequency, 32 name and 4 attribute blocks.

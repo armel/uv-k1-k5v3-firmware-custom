@@ -9,16 +9,17 @@ rate of the last preamble heard, 2400 bauds included (told, not decoded).
 
 | Part | State |
 |---|---|
-| v0.9: automatic function-0 alpha | Function 0 remains numeric by default, as specified by POCSAG, but is also decoded as 7-bit text. The alpha view replaces the numeric one only when it is clean letters-and-spaces prose with at least three word-like groups, two spaces, enough letters and a clear score margin. The three observed non-standard pages (`332450`, `337265`, `338909`) decode as `CAVSAV sur VTUB`, `CODB sur VTUB`, `EQID sur VTUB`; short, punctuated, numeric or ambiguous non-standard pages remain numeric by design. Focused heuristic tests include 20000 generated pages using the complete numeric alphabet. Model: the three pages decode at 1200 and 512 bauds, with all three noise seeds. Not checked on the radio yet. |
+| v1.0: history in flash | Needs a firmware of API level 5 (the record log, `rec_log`). The pages go on to the app's two log sectors in the app pool once the air is free, each in the room its text needs: 120 pages of 40 characters there (74 of 80, 226 of 10), kept across `EXIT` and a switch-off (see "History in flash"). The page counter goes past 99; a page from an earlier power-on shows no age. **Checked on the radio** |
+| v0.9: automatic function-0 alpha | Function 0 remains numeric by default, as specified by POCSAG, but is also decoded as 7-bit text. The alpha view replaces the numeric one only when it is clean letters-and-spaces prose with at least three word-like groups, two spaces, enough letters and a clear score margin. The three observed non-standard pages (`332450`, `337265`, `338909`) decode as `CAVSAV sur VTUB`, `CODB sur VTUB`, `EQID sur VTUB`; short, punctuated, numeric or ambiguous non-standard pages remain numeric by design. Focused heuristic tests include 20000 generated pages using the complete numeric alphabet. Model: the three pages decode at 1200 and 512 bauds, with all three noise seeds. Built and run on the radio with v1.0 |
 | Format (`test/pocsag.py`) | Self-tested: the sync and idle codewords come out of the BCH encoder, pages round-trip, one wrong bit per codeword is corrected, two are detected |
 | Receive model (`test/model_rx.py`) | See "Model results" below |
 | Radio app (`pocsagrx_app.c`) | v0.2 (three hysteresis slicers). v0.1 on the radio (2026-10-13): with feedback slicers only, the Flipper transmission was heard but nothing decoded, not even a sync codeword. **With the hysteresis slicers, every Flipper file decodes as expected** (`alpha`, `long`, `gap` with its `?` marks, `same`, `two`, ...), and key 3 read `syn 2 ok 0 0 0 32 32` for the five slicers of that build: only the 1/4 and 1/2 hysteresis ones. The feedback slicers and the 1/8 one were then removed and a 3/8 one added: that is v0.2, **checked on the radio the same day** with `alpha` (key 3 counters), `gap` and `same` |
-| v0.5: 10 pages, bell mark, Text Lost | 10 pages kept instead of 5 (100 B of stack each: 1000 B for the 10), the "page shown / pages kept" capsule on two digits (`10/10`). Key 4 on shows a bell between the title and the speaker icon in place of the `T` capsule. A page without text shows `Tone Only` in a capsule under the address, or `Text Lost` when its message codewords came but none could be read (v0.4 showed those as tone-only). Not built or checked on the radio yet |
+| v0.5: 10 pages, bell mark, Text Lost | 10 pages kept instead of 5 (100 B of stack each: 1000 B for the 10), the "page shown / pages kept" capsule on two digits (`10/10`). Key 4 on shows a bell between the title and the speaker icon in place of the `T` capsule. A page without text shows `Tone Only` in a capsule under the address, or `Text Lost` when its message codewords came but none could be read (v0.4 showed those as tone-only). Built and run on the radio with v1.0 |
 | v0.6: latency fix | A sync codeword skipped for the keys and screen is taken as found only after a batch with a good codeword, so a false sync in noise is dropped after one batch instead of holding a slicer for good (keys and screen once every 0.45 s / 1.06 s, discussion #736). Model: the false sync is dropped after one batch, both rates still decode, and the sweep output is unchanged. **Checked on the radio** (UV-K1): 3 hours without latency on a channel where it showed within minutes with v0.5 |
-| v0.7: smaller | The slicer setup no longer uses `%`, which pulled libgcc's 266-byte unsigned division into the app: same thresholds, same decoding. Not built or checked on the radio yet |
+| v0.7: smaller | The slicer setup no longer uses `%`, which pulled libgcc's 266-byte unsigned division into the app: same thresholds, same decoding. Built and run on the radio with v1.0 |
 | v0.4: tone-only pages | Key 4 keeps the pages without text (saved, off by default). Model: with it off, the results are unchanged; with it on, the pages with text are the same in all 264 runs, 3 false tone-only pages appear, and 90/90 real tone-only transmissions (alone, two, or before a text page; 1200 and 512 bauds; clock 1 % off) decode exactly. 60 s of noise gives nothing. **Checked on the radio** (UV-K1) with `pocsag_tone.sub` and `pocsag_tonemix.sub`, key 4 on and off |
 | v0.3: 512 bauds and preamble rate | A 512-baud lane (8-sample box, its own three slicers) runs beside the 1200 one, and key 3 shows the rate of the last preamble. The 512-baud lane remains model-only (see "Model results"); Flipper files `pocsag512_*.sub` and `pocsag2400_alpha.sub` |
-| On air | Not tested: no DAPNET transmitter heard yet |
+| On air | **Checked on the radio**: pages received off the air decode |
 
 ## What the radio's audio path does to POCSAG
 
@@ -53,8 +54,9 @@ separator, the frequency in big digits, and the bottom line
 `-89dBm  func 3  last 02m15`: level, function (0-3), time since the page came.
 A new page wakes the backlight and blinks the green LED twice.
 
-Until a first page, the bottom line already shows what the decoder reads, so
-key 3 has no visible effect. After a page, key 3 toggles this diagnostic line
+Until a first page (none in the history in flash either), the bottom line
+already shows what the decoder reads, so key 3 has no visible effect. After a
+page, key 3 toggles this diagnostic line
 with the page's level and age. The diagnostic line reads
 `pre 512 1200:0/0 512:3/96`. First the rate of the last preamble heard (`pre -`
 until one): 512, 1200 or 2400 bauds, read from the preamble itself, so a
@@ -66,10 +68,10 @@ screen (a page, a key, or every 5 s); key 2 resets it.
 
 | Key | Action |
 |---|---|
-| UP / DOWN | Scroll the text a row when it overflows (normal view); at either end, the newer / older page (UV-K1: LEFT / RIGHT). 10 pages kept |
+| UP / DOWN | Scroll the text a row when it overflows (normal view); at either end, the newer / older page (UV-K1: LEFT / RIGHT). 10 pages kept, a hundred or more with the history in flash |
 | * | Normal view (18 characters a row, 3 rows) / compact view (32 tiny characters a row: a whole 80-character page); saved |
 | 1 | Speaker on / off (saved, off by default). Not gated by the squelch, as EPIRB 406: the hiss is heard between transmissions, and a transmission as the raw buzz it is |
-| 2 | Clear the pages and the counters |
+| 2 | Clear the pages and the counters; with the history in flash, its pages too (two sector erases, a tenth of a second) |
 | 3 | After a page: toggle level and age / preamble rate and lane counters. Before the first page, diagnostics are already shown |
 | 4 | Keep the pages without text (tone-only pages) on / off (saved, off by default). While on, a bell sits between the title and the speaker icon; such a page shows `Tone Only` in a capsule under the address, or `Text Lost` when characters came but none could be read |
 | EXIT | Quit |
@@ -101,7 +103,54 @@ During a transmission the keys are read twice a second only, once a second at
 - **With a clock 1 % off** (the MCU runs on its internal oscillator) the model
   still shows, about once in three transmissions, a wrong character or a junk
   page of a few characters from a slicer that slipped.
-- Pages are kept in RAM only.
+- **Ten pages per transmission.** A page stays in RAM until the air is free
+  again; a transmission of more than ten pages keeps its last ten, as before.
+- **Firmware of API level 5 or later**: the app reads every page through the
+  firmware's record log, flash or not, to fit its 4 KiB. An older firmware
+  refuses it (API level mismatch in the Apps menu).
+
+## History in flash
+
+The app is packed with `--log-sectors 2` (the APP_FLAG_LOG field): the
+installer gives it two 4 KiB pages of the app pool of its own, past its 4 KiB
+of code. The app keeps its pages there through the firmware's record log (`rec_log`, API level 5, see
+`app_api.h`), written while the app runs without the sector cache the app
+executes from. Its 10 pages in RAM are the log's queue: the log shows them
+first, then its own, so the app reads every page the same way:
+
+- a page takes the room its text needs: its 17 bytes of address, time,
+  level and kind, its characters, rounded up to 4, behind an 8-byte tag (the
+  power-on it came in and the bytes kept, then an end mark written last):
+
+  | Characters | Bytes in flash | Pages a sector | In the two |
+  |---|---|---|---|
+  | none (Tone Only) | 28 | 146 | 292 |
+  | 10 | 36 | 113 | 226 |
+  | 20 | 48 | 85 | 170 |
+  | 40 | 68 | 60 | 120 |
+  | 80 (the most) | 108 | 37 | 74 |
+
+- the pages go there once no slicer is inside a batch (the air is free):
+  every copy of a page is merged by then, and a write (about 1.5 ms a page)
+  takes no page bit. Until then they wait in RAM, ten at most, and are shown
+  first;
+- when the next page does not fit in the newest sector, it erases the other
+  one first (35 ms typically, 300 ms at worst; a preamble lasts 480 ms at
+  least) and that sector's pages, the oldest, are dropped at once: about
+  half of the history. The page counter shows it, then climbs again;
+- the pages survive `EXIT` and a switch-off (the RAM ones are written on
+  `EXIT`; a switch-off loses only those not written yet). Reinstalling or
+  updating the app erases its log sectors, its history with it;
+- the bottom line gives a page's age only when it came since this power-on:
+  the time of a page counts from the start of the radio's clock.
+
+UV Studio installs it in any free slot of the app pool, with its log
+sectors: 16 KiB of flash in all (header page, code, two log sectors). From
+the command line:
+
+```bash
+python3 App/apps/install_app.py /dev/cu.usbmodemXXXX build/Apps/POCSAGRX.app --verify
+```
 
 ## Testing with a Flipper Zero
 

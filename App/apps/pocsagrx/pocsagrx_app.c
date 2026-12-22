@@ -18,10 +18,13 @@
  * POCSAG RX - receives POCSAG pager transmissions at 1200 bauds (as the
  * amateur DAPNET network sends them) and at 512 bauds, both at once, in
  * software, and keeps the last ten pages, shown one at a time: address (RIC),
- * text, function. The rate of each preamble heard (512, 1200 or 2400, the
- * last not decoded) is shown with key 3. Tune the VFO (FM; 439.9875 MHz for
- * DAPNET, or 433.650 MHz for the Flipper Zero bench files of
- * test/flipper_pocsag.py), then launch.
+ * text, function, through the firmware's record log (rec_log, API level 5):
+ * the pages then go to the app's two log sectors in the app pool, kept
+ * across EXIT and a switch-off: 120 of 40 characters, more of fewer (74 of 80, 226 of 10).
+ * The rate of each preamble heard (512, 1200 or 2400, the last not decoded)
+ * is shown with key 3. Tune the VFO (FM; 439.9875 MHz for DAPNET, or
+ * 433.650 MHz for the Flipper Zero bench files of test/flipper_pocsag.py),
+ * then launch.
  *
  * POCSAG keys the carrier frequency with the bits themselves: the discriminator
  * outputs the NRZ bit stream, not tones. The receiver is switched to RAW (RX
@@ -49,7 +52,8 @@
  * Keys (UV-K5 and UV-K1): UP/DOWN scroll the text a row when it overflows;
  *   pressed again at either end: the newer / older page · * normal view /
  *   compact view (saved) · 1 speaker on/off (saved, off by default; not gated
- *   by the squelch: the receiver's hiss is heard) · 2 clear · 3 bottom line:
+ *   by the squelch: the receiver's hiss is heard) · 2 clear (the pages in
+ *   flash too) · 3 bottom line:
  *   level and age of the page / preamble rate and what each lane reads ·
  *   EXIT quit.
  * The loader re-runs RADIO_SetupRegisters on exit; the resident capture
@@ -119,20 +123,30 @@ _Static_assert((BOX_512 & (BOX_512 - 1u)) == 0u && BOX_512 >= 4u,
 #define GAP         0x7Fu  /* a character lost with a bad codeword: shown as
                               '?', filled from another slicer's copy        */
 #define BAD_RUN     3u     /* bad codewords in a row that end a page        */
-#define HISTORY     10u    /* pages kept: 100 B of app_main's stack each (a
-                              page_t and its pointer); two digits in the
-                              "2/10" capsule at most */
+#define HISTORY     10u    /* pages kept in RAM: 100 B of app_main's stack each
+                              (a page_t and its pointer); with the flash log,
+                              the newest ones, not written yet. Over 99 in
+                              all with short pages: the "2/150" capsule takes
+                              the width it needs */
 
 typedef struct {
     uint32_t ric;                      /* 21-bit address                          */
     uint32_t t;                        /* ticks_ms when received                  */
     uint32_t at;                       /* sample its address codeword came at     */
     int16_t  rssi;
-    uint8_t  func, len, alpha;
-    char     text[MSG_MAX];                /* text[0] while len = 0: 1 = characters
-                                              came but none was read ("Text Lost"),
-                                              0 = an address alone ("Tone Only") */
+    uint8_t  func, alpha;
+    uint8_t  len;                      /* characters; the flash log keeps the
+                                          page up to here and those (LEN_AT)    */
+    char     text[MSG_MAX];            /* text[0] while len = 0: 1 = characters
+                                          came but none was read ("Text Lost"),
+                                          0 = an address alone ("Tone Only")    */
 } page_t;
+_Static_assert(sizeof(page_t)==100u && sizeof(page_t)<=APP_LOG_REC_MAX,
+               "a page is a 100-byte record of the flash log");
+/* The log rounds what it keeps up to 4 bytes: 17 + len, so text[0] (the
+ * mark of a page without text) is kept with len = 0. */
+_Static_assert(offsetof(page_t,text)%4u!=0u,
+               "the flash log must keep text[0] of a page without text");
 
 /* one slicer: its decision, DPLL, batch decoder, the page being read */
 typedef struct {
@@ -171,12 +185,15 @@ typedef struct {
 static struct {
     uint8_t  prevKey, redraw;
     bool     running;
-    uint8_t  count, cur;               /* pages kept, page shown (0 = newest)     */
+    uint8_t  count;                    /* pages kept in RAM                       */
     uint8_t  cw, spk, tones;           /* the saved settings, in cfg order: view (0
                                           normal, CW_COMPACT compact), speaker,
                                           key 4: keep the pages without text      */
     uint8_t  refresh;                  /* housekeeping slots since the last redraw */
     uint8_t  top, lim;                 /* first text row shown, its limit         */
+    uint16_t cur;                      /* page shown (0 = newest)                 */
+    uint16_t total;                    /* pages shown, in RAM and in the log: set
+                                          by draw() for the keys, as lim          */
     uint16_t nOk;                      /* pages received                          */
     uint8_t  dbg;                      /* key 3: the bottom line shows the counters */
     uint8_t  led;                      /* steps left of the LED blink             */
@@ -215,6 +232,9 @@ static unsigned sub(uint32_t *v,uint32_t d){ unsigned q=0; while(*v>=d){ *v-=d; 
  * plain bl: the service lies past the ldr immediate range of the table. */
 __attribute__((noinline))
 static char *puti(char *o,int32_t v){ return g.A->append_i32(o,v); }
+/* The record log (rec_log, API level 5), through one stub as well. */
+__attribute__((noinline))
+static int32_t lg(uint8_t op,uint32_t arg,void *rec){ return g.A->rec_log(op,arg,rec); }
 static char *put2(char *o,uint32_t v){ *o++=(char)('0'+sub(&v,10u)); *o++=(char)('0'+v); return o; }
 
 #define SPK_X       59u    /* speaker icon (FoxHunt's, x = 59-68), then the scroll
@@ -540,7 +560,16 @@ static void draw(void){
      * and its pool word (gen_assets.py keeps every offset aligned). */
     char s[UI_SIZE] __attribute__((aligned(4)));
     char *o;
-    const page_t *p=g.history[g.cur];    /* read only when there is a page */
+    /* The page shown, from the record log: the pages in RAM (its queue, the
+     * newest), then those in flash. fresh: it came since this power-on, its
+     * age can be told. The log may have dropped the page shown (a sector
+     * erased): the newest then. */
+    page_t buf;
+    const page_t *p=&buf;                /* read only when there is a page */
+    unsigned total=(unsigned)lg(APP_LOG_COUNT,0,0);
+    if(g.cur>=total) g.cur=0;
+    g.total=(uint16_t)total;
+    unsigned fresh=lg(APP_LOG_READ,g.cur,&buf)>=APP_LOG_THIS_BOOT;
     uint8_t *b=A->fb[0];
     unsigned lim=0;
     A->asset_read(0,s,UI_SIZE);
@@ -550,7 +579,7 @@ static void draw(void){
     A->draw_battery();
     if(g.tones) A->asset_read(BMP_TONE,A->status_line+TONE_X,BMP_TONE_LEN);   /* key 4 on */
 
-    if(g.count){
+    if(total){
         /* the address in bold on line 0, and at its right two capsules as in
          * APRS RX: once several pages are kept, "2/10" at the edge (the page
          * shown / the pages kept, 1 = newest), left of it the pages received.
@@ -558,8 +587,8 @@ static void draw(void){
         *puti(str,(int32_t)p->ric)='\0';
         A->print_bold(str,0,0,0);
         unsigned capsEnd=CAPS_END;
-        if(g.count>1u){
-            o=puti(str,g.cur+1); *o++='/'; o=puti(o,g.count); *o='\0';
+        if(total>1u){
+            o=puti(str,g.cur+1); *o++='/'; o=puti(o,(int32_t)total); *o='\0';
             capsEnd-=4u*(unsigned)(o-str);
             A->print_inverse(str,(uint8_t)capsEnd,0,false,true,CAPS_END);
             capsEnd-=4u;                  /* that capsule and a blank column */
@@ -602,7 +631,7 @@ static void draw(void){
      * below: UP / DOWN has something to show. */
     unsigned t=g.spk;
     if(g.top || g.cur) t+=2u;
-    if(g.top<lim || g.cur+1u<g.count) t+=4u;
+    if(g.top<lim || g.cur+1u<total) t+=4u;
     A->asset_read((uint16_t)(BMP_TAIL+t*TAIL_W),A->status_line+SPK_X,TAIL_W);
 
     /* dotted separator above the frequency: y = 31, bit 7 of line 3 (the big
@@ -613,21 +642,26 @@ static void draw(void){
     /* bottom line: "-89dBm  func 3  last 02m15", the level of the page shown,
      * its function (0-3), the time since it came: "02m15" (minutes, seconds)
      * under an hour, then "03h07" (hours, minutes), as ATIS RX. print_tiny
-     * does not clip: "-120dBm  func 3  last 1193h02" is 30 characters of 32. */
+     * does not clip: "-120dBm  func 3  last 1193h02" is 30 characters of 32.
+     * A page of an earlier power-on (from the flash log) has no age: its time
+     * counts from another start of the clock. */
     o=str;
-    if(g.count && !g.dbg){
-        uint32_t age=A->ticks_ms()-p->t;
-        uint32_t mn=sub(&age,60000u);
+    if(total && !g.dbg){
         o=puti(o,p->rssi); o=put(o,s+T_DBM);
-        *o++=(char)('0'+p->func); o=put(o,s+T_LAST);
-        if(mn>=60u){
-            unsigned h=sub(&mn,60u);
-            o=h<100u?put2(o,h):puti(o,(int32_t)h);
-            *o++='h';
-            o=put2(o,mn);
-        } else {
-            o=put2(o,mn); *o++='m';
-            o=put2(o,sub(&age,1000u));
+        *o++=(char)('0'+p->func);
+        if(fresh){
+            uint32_t age=A->ticks_ms()-p->t;
+            uint32_t mn=sub(&age,60000u);
+            o=put(o,s+T_LAST);
+            if(mn>=60u){
+                unsigned h=sub(&mn,60u);
+                o=h<100u?put2(o,h):puti(o,(int32_t)h);
+                *o++='h';
+                o=put2(o,mn);
+            } else {
+                o=put2(o,mn); *o++='m';
+                o=put2(o,sub(&age,1000u));
+            }
         }
     }
     else {
@@ -664,11 +698,12 @@ static void handleKeys(void){
     if(d){
         unsigned top=(unsigned)(g.top+d);  /* wraps past the first row */
         if(top<=g.lim) g.top=(uint8_t)top;
-        else if((unsigned)(g.cur+d)<g.count){ g.cur=(uint8_t)(g.cur+d); g.top=0; }
+        else if((unsigned)(g.cur+d)<g.total){ g.cur=(uint16_t)(g.cur+d); g.top=0; }
     }
     else if(key==APP_KEY_EXIT) g.running=false;
     else if(key==APP_KEY_2){
         g.count=g.cur=0; g.nOk=0; g.top=0;
+        lg(APP_LOG_CLEAR,0,0);   /* the pages in flash too: two erases, 0.1 s (0.6 s at worst) */
         g.nSync[0]=g.nSync[1]=0; g.preRate=0;
         for(unsigned k=0;k<NLANE*NSL;k++) g.sl[k].ok=0;
     }
@@ -679,11 +714,24 @@ static void handleKeys(void){
     g.A->cfg_save(&g.cw,3);      /* staged after each key: kept across a switch-off */
 }
 
-/* ---- keys and screen, between batches ---- */
-static void house(void){
+/* ---- keys and screen, between batches; the pages to the log, off the air.
+ * The record log (API level 5, rec_log): the pages in RAM are its
+ * queue. They go on to the app's log sectors, where EXIT and a switch-off
+ * leave them, two pages of the app pool past the code: a page takes 17 bytes and
+ * its characters, rounded up to 4, plus an 8-byte tag (68 B for 40
+ * characters: 60 a sector). When a page does not fit in the newest sector,
+ * it erases the other one and drops its pages, the oldest. A page waits in
+ * RAM until every slicer is out of a batch (idle): all its copies
+ * are merged by then, and the writes (about 1.5 ms a page, 35-300 ms more
+ * when a sector must be erased first) take no page bit; a preamble lasts
+ * 480 ms at least. The order on screen stays: the pages in RAM are the
+ * newest, then those in flash. Without log sectors (NO_AREA), the pages stay
+ * in RAM, ten at most. ---- */
+static void house(bool idle){
     const app_api_t *A=g.A;
     handleKeys();
     if(!g.running) return;
+    if(idle) lg(APP_LOG_FLUSH,0,0);
     if(g.redraw&REDRAW_FRAME) A->backlight_on();   /* wake on a new page */
     A->backlight_update();     /* normal BLTime timeout; keys re-arm it in get_key() */
     if(++g.refresh>=REFRESH_SLOTS) g.redraw|=REDRAW_ON;
@@ -778,10 +826,12 @@ static void listen(void){
          * bit is lost; the keys are then read twice a second (once at 512
          * bauds, whose batches last 1.06 s). After BUSY_MAX
          * samples of waiting (slicers that disagree) it is served anyway. */
-        bool wait=false;
+        bool wait=false, idle=true;      /* idle: no slicer in a batch (FLUSH) */
         for(unsigned k=0;k<NLANE*NSL;k++){
             unsigned w=sl[k].word;
-            if(w!=HUNT && (w!=BATCH_WORDS || sl[k].nb>=SYNC_SLOT)) wait=true;
+            if(w==HUNT) continue;
+            idle=false;
+            if(w!=BATCH_WORDS || sl[k].nb>=SYNC_SLOT) wait=true;
         }
         if(wait && ++g.busyFor<BUSY_MAX) continue;
         g.busyFor=0;
@@ -790,7 +840,7 @@ static void listen(void){
          * EPIRB 406, the other RAW app): the hiss tells the RAW audio is there
          * and a transmission is heard as it is. */
         A->audio_path(g.spk);
-        house();
+        house(idle);
         /* The samples the slot took were not read: the bit clocks run on over
          * them and the missing bits are read as zeros, so a slicer inside a
          * batch keeps its codeword alignment; one inside a sync codeword is
@@ -830,6 +880,10 @@ void app_main(const app_api_t *api){
     if(g.cw!=CW_COMPACT) g.cw=0;
     g.spk=(uint8_t)(g.spk==1u);
     g.tones=(uint8_t)(g.tones==1u);   /* a 2-byte config from an older version: off */
+    /* The record log, the pages in RAM as its queue: it keeps them in the
+     * app's log sectors as well (without them, NO_AREA: RAM only). */
+    const app_log_queue_t q={(void *const *)history,&g.count};
+    lg(APP_LOG_OPEN,sizeof(page_t)|APP_LOG_LEN_AT(offsetof(page_t,len)),(void *)&q);
     /* Speaker amplifier (PA8) as saved, off by default: PA4 joins the audio
      * before the amplifier (APRS RX); only the BK4829 AF output must be on.
      * Key 1 switches the speaker, through listen(). */
@@ -843,4 +897,5 @@ void app_main(const app_api_t *api){
     api->set_af(APP_AF_MUTE);
     api->audio_path(false);
     api->led(false);             /* not left on in the middle of a blink */
+    lg(APP_LOG_FLUSH,0,0);   /* the pages still in RAM, to the flash */
 }

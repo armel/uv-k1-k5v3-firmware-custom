@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ATIS DSC RX read-only assets: the screen texts, the name and country tables and
+# DSC RX read-only assets: the screen texts, the name and country tables and
 # the correlator tables.
 #
 # The UI texts come first, each padded to a multiple of 4 bytes: draw() reads
@@ -22,7 +22,7 @@ from app_assets import Assets
 import dsc
 from model_rx import cos_table, quarter, F_Y, F_B   # ATIS RX's demodulator
 
-TITLE = "ATIS DSC"                          # status bar: ends at x = 34, before WAIT (x = 40)
+TITLE = "DSC RX"                            # status bar: ends at x = 26, before WAIT (x = 40)
 WAIT_CAPS = "WAIT"
 
 UI = [

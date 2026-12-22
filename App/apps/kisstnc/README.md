@@ -119,8 +119,8 @@ channel model:
   the frame plus FCS exactly, 1200 / 2200 Hz only, KISS TXDELAY 30 -> 45 flags;
 - loop: the modulator's tones, through the channel model, decoded by the
   demodulator, give back the host's frame (STD 0 and 1500 Hz noise, RAW);
-- key 2: the test frame for a 5-letter, an empty (NOCALL) and a 7-letter
-  callsign (cut to 6).
+- key 2: the test frame for a 5-letter callsign, and NOCALL for an empty, a
+  7-letter and a `/` callsign (not a valid AX.25 source).
 
 `test/kiss_host.py` stands in for APRSdroid on a Mac or Linux computer: it
 prints every frame the radio sends and can send frames

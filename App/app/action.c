@@ -32,6 +32,9 @@
     #include "apps/app_overlay.h"
 #endif
 #include "app/scanner.h"
+#ifdef ENABLE_SPECTRUM
+    #include "app/spectrum.h"
+#endif
 #include "audio.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "driver/bk1080.h"
@@ -48,11 +51,11 @@
 #ifdef ENABLE_FEAT_F4HWN_BEAM
     #include "app/beam.h"
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    #include "app/rxtx_log.h"
-#endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     #include "app/foxhunt.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     #include "ui/menu.h"
@@ -64,6 +67,9 @@ static void ACTION_Beam(void);
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 static void ACTION_ToneCall(void);
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+static void ACTION_RxTxLog(void);
+#endif
 #endif
 
 #if defined(ENABLE_FMRADIO_EMBEDDED)
@@ -124,7 +130,8 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_BEAM] = &ACTION_Beam,
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* The action opens the RF Log app: none without overlay apps. */
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_RXTX_LOG] = &ACTION_RxTxLog,
 #endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -136,6 +143,11 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
+/* The action opens the APRS app: none without overlay apps, where
+ * the empty entry makes ACTION_IsAvailable() refuse it. */
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    [ACTION_OPT_APRS] = &ACTION_Aprs,
+#endif
 };
 
 static_assert(ARRAY_SIZE(action_opt_table) == ACTION_OPT_LEN);
@@ -146,6 +158,8 @@ static_assert(ACTION_OPT_REMOVE_OFFSET == 21);
 static_assert(ACTION_OPT_FOXHUNT == 22);
 static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
+static_assert(ACTION_OPT_APRS == 25);
+static_assert(ACTION_OPT_LEN == 26);
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -170,6 +184,12 @@ bool ACTION_IsAvailable(uint8_t action)
         case ACTION_OPT_BEAM:     shortcut = APP_SHORTCUT_BEAM;     break;
 #endif
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case ACTION_OPT_APRS:     shortcut = APP_SHORTCUT_APRS;     break;
+#endif
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case ACTION_OPT_RXTX_LOG: shortcut = APP_SHORTCUT_RFLOG;    break;
+#endif
         default:                  return true;
     }
     return APP_OverlayShortcutInstalled(shortcut);
@@ -363,6 +383,9 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
 #if defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         case ACTION_OPT_BEACON:
 #endif
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+        case ACTION_OPT_APRS:
+#endif
             return true;
 
         default:
@@ -533,6 +556,26 @@ static void ACTION_ToneCall(void)
 {
     ACTION_LaunchApp(APP_SHORTCUT_TONECALL);
 }
+
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* RF LOG: the RF Log app, which shows the log whatever the RfLog setting. */
+static void ACTION_RxTxLog(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_RFLOG);
+}
+#endif
+#endif
+
+#if defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void ACTION_Spectrum(void)
+{
+#ifdef ENABLE_SPECTRUM
+    APP_RunSpectrum();
+    GUI_SelectNextDisplay(DISPLAY_MAIN);
+#else
+    ACTION_LaunchApp(APP_SHORTCUT_SPECTRUM);
+#endif
+}
 #endif
 
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -556,6 +599,13 @@ void ACTION_Beacon(void)
 #else
     ACTION_LaunchApp(APP_SHORTCUT_BEACON);
 #endif
+}
+#endif
+
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void ACTION_Aprs(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_APRS);   /* the APRS app, on APRS RX */
 }
 #endif
 

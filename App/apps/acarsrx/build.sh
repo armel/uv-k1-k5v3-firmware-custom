@@ -5,8 +5,8 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="ACARS RX"
-APP_VER="0.2"
-APP_API_MIN=3
+APP_VER="0.3"
+APP_API_MIN=5                       # rec_log: the history in flash
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"
 CC=/opt/toolchain/bin/arm-none-eabi-gcc
@@ -25,9 +25,10 @@ step 2 compile ; "$CC" $CFLAGS $LDFLAGS "${APP}_app.c" -lgcc -o "${APP}.elf" \
 step 3 objcopy ; "$OBJCOPY" -O binary "${APP}.elf" "${APP}.bin"
 step 4 pack    ; python3 ../pack_app.py "${APP}.bin" "${OUT}.app" \
                    --name "$APP_NAME" --ver "$APP_VER" --api-min "$APP_API_MIN" \
-                   --vma "${APP_VMA}" --shortcut none --assets "${APP}_assets.bin" >/dev/null
+                   --vma "${APP_VMA}" --shortcut none --log-sectors 2 --assets "${APP}_assets.bin" >/dev/null
 trap - ERR
 
 BYTES=$(wc -c < "${APP}.bin")
-printf '\r  ✅ %-13s %4d B  (%3d%% of 4 KiB)  ->  %s.app   \n' \
-       "$APP_NAME" "$BYTES" "$(( BYTES * 100 / 4096 ))" "$OUT"
+# --log-sectors 2: the record log takes two sectors of its own, past the code.
+. ../app_report.sh
+app_report "$APP_NAME" "${OUT}.app"

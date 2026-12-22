@@ -32,7 +32,7 @@ a.text("T_KEYS", "1 spk 2 test 3 RX")
 a.u32("DEMOD_INIT", [2048 << 4] + [0] * 8 + [64, 64] + [0] * 18)
 a.i8("COS1200", cos_table(1200))            # 8 entries
 a.i8("COS2200", cos_table(2200))            # 48 entries
-# The key-2 test frame: APZK1 <- (boot-message callsign, written by the app
+# The key-2 test frame: APZK1 <- (MyCall callsign, written by the app
 # over the blanks), UI frame, status text. NOCALL when no callsign is set.
 def ax25(call, last):
     return bytes(ord(c) << 1 for c in call.ljust(6)) + bytes([0x60 | last])

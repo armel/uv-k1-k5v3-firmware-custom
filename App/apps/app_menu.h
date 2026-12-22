@@ -21,8 +21,8 @@
 
 /* Blocking "Apps" selector: scans the overlay-app slots, lists the committed
  * ones by name, and launches the chosen one. UP/DOWN move, MENU launches, EXIT
- * closes. Digits select installed physical slots; a second digit within one
- * second first tries the two-digit slot, falling back to the new digit alone.
+ * closes. Digits select the displayed 001..080 logical index; up to three
+ * digits entered within one second are accumulated.
  * Returns when the user leaves. run_slot, if installed, is run at once as if
  * MENU had been pressed on it (power-on resume: its EXIT comes back here);
  * 0xFF for none. */

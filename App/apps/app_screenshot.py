@@ -200,14 +200,22 @@ def viewer_frame(path):
 
 
 def write_catalog(path, screens):
-    """Merge {catalog id: 1024 LCD bytes} into UV Studio's app-screens.js."""
-    old = {}
+    """Merge {catalog id: 1024 LCD bytes} into UV Studio's app-screens.js.
+
+    Only the screens table is rewritten: what the file holds around it (the
+    aliases and the hand-made screens after it, such as aprs and debug) is
+    kept as it is. A new file takes CATALOG_HEAD and CATALOG_TAIL."""
+    head, tail, old = CATALOG_HEAD, CATALOG_TAIL, {}
     if os.path.exists(path):
-        old = dict(re.findall(r"^ {4}(\w+): '([A-Za-z0-9+/=]+)'", open(path).read(), re.M))
+        text = open(path).read()
+        table = re.search(r"(?s)(.*?const screens = \{\n)(.*?)(\n  \};.*)", text)
+        if table:
+            head, tail = table.group(1), table.group(3)[1:]
+            old = dict(re.findall(r"^ {4}(\w+): '([A-Za-z0-9+/=]+)'", table.group(2), re.M))
     old.update({k: base64.b64encode(v).decode() for k, v in screens.items()})
     body = ",\n".join(f"    {k}: '{old[k]}'" for k in sorted(old))
     with open(path, "w") as f:
-        f.write(CATALOG_HEAD + body + "\n" + CATALOG_TAIL)
+        f.write(head + body + "\n" + tail)
 
 
 def write_png(path, w, h, color_type, lines):
@@ -243,6 +251,9 @@ class Emu:
         # A BK4829 FSK modem receiving the scenario's bits from audio_at ms on
         # (1200 bauds), for an app that decodes with the chip's modem.
         self.fsk = scenario["fsk"]() if "fsk" in scenario else None
+        # The firmware's APRS log (aprs_ctl), for an app that browses it:
+        # (ms, frame, dBm), each frame logged at its time.
+        self.aprs_log = scenario["aprs_log"]() if "aprs_log" in scenario else []
 
         elfs = [p for p in glob.glob(os.path.join(app_dir, "*.elf"))]
         if len(elfs) != 1:
@@ -496,7 +507,7 @@ class Emu:
         elif name == "af_capture_sample":
             self.tick(0.005)
             self.ret(self.audio_sample())
-        elif name == "boot_callsign":
+        elif name == "my_call":
             buf, n = self.r(0), self.r(1)
             if n:
                 u.mem_write(buf, sc.get("callsign", "F4HWN").encode()[:n - 1] + b"\0")
@@ -509,13 +520,87 @@ class Emu:
         elif name == "serial_write":
             self.tick(self.r(2) * 0.01)
             self.ret(bool(sc.get("usb_host")))
+        elif name == "rec_log":
+            # The record log without log sectors: no flash, the app's RAM
+            # queue alone (app_log_queue_t).
+            op, arg, rec = self.r(0), self.r(1), self.r(2)
+            q = getattr(self, "log_queue", None)
+            n = u.mem_read(q[1], 1)[0] if q else 0
+            rsize = getattr(self, "log_size", 0)
+            if op == 0:                                   # APP_LOG_OPEN
+                self.log_size = arg & 0xFFFF             # | APP_LOG_LEN_AT(off) << 16
+                self.log_queue = struct.unpack("<II", bytes(u.mem_read(rec, 8))) if rec else None
+                self.ret(-1)                              # APP_LOG_NO_AREA
+            elif op == 2:                                 # APP_LOG_READ
+                if q and arg < n:
+                    ptr = struct.unpack("<I", bytes(u.mem_read(q[0] + 4 * arg, 4)))[0]
+                    u.mem_write(rec, bytes(u.mem_read(ptr, rsize)))
+                    self.ret(rsize + 0x100)                # + APP_LOG_THIS_BOOT
+                else:
+                    if rec and rsize:
+                        u.mem_write(rec, bytes(rsize))
+                    self.ret(-2)                          # APP_LOG_BAD_ARG
+            elif op == 4:                                 # APP_LOG_CLEAR
+                if q:
+                    u.mem_write(q[1], b"\0")
+                self.ret(0)
+            elif op in (1, 3):                            # COUNT, FLUSH
+                self.ret(n)
+            else:
+                self.ret(-2)                              # APP_LOG_BAD_ARG
+        elif name == "aprs_ctl":
+            # The resident APRS RX (app/aprs.c): the scenario's log, newest
+            # first, without the demodulator (each POLL drains about 1 ms).
+            op, arg, out = self.r(0), self.r(1), self.r(2)
+            log = [e for e in self.aprs_log if e[0] <= self.T]
+            if op == 0:                                   # APP_APRS_POLL
+                self.tick(1.0)
+                self.ret(len(log))
+            elif op == 2:                                 # APP_APRS_COUNT
+                self.ret(len(log))
+            elif op == 3:                                 # APP_APRS_READ (app_aprs_frame_t)
+                frame, dbm = (log[-1 - arg][1], log[-1 - arg][2]) if arg < len(log) else (b"", 0)
+                if out:
+                    u.mem_write(out, struct.pack("<Hh", len(frame), dbm) + frame[:330].ljust(330, b"\0"))
+                self.ret(len(frame) if frame else -1)    # APP_APRS_ERROR past the oldest
+            elif op == 4:                                 # APP_APRS_CLEAR
+                self.aprs_log = [e for e in self.aprs_log if e[0] > self.T]
+                self.ret(0)
+            else:                                         # APP_APRS_BUSY: never in a frame
+                self.ret(0 if op == 1 else -1)
         elif name == "mr":
             op, index, out = self.r(0), self.r(1), self.r(2)
             chans, lists = sc.get("channels", []), sc.get("lists", [])
-            if op == 0 and index < len(chans):        # APP_MR_READ
-                freq, label, scan = chans[index]
+            if op in (0, 3) and index < len(chans):   # APP_MR_READ / APP_MR_READ_FULL
+                channel = chans[index]
+                freq, label, scan = channel[:3]
+                settings = channel[3] if len(channel) > 3 else {}
                 if out:
-                    u.mem_write(out, struct.pack("<I", freq) + label.encode()[:10].ljust(12, b"\0"))
+                    if op == 0:
+                        data = struct.pack("<I", freq) + label.encode()[:10].ljust(12, b"\0")
+                    else:
+                        data = bytearray(44)
+                        struct.pack_into("<II", data, 0, freq, settings.get("offset", 0))
+                        data[8] = settings.get("rx_code", 0)
+                        data[9] = settings.get("tx_code", 0)
+                        data[10] = settings.get("rx_codetype", 0)
+                        data[11] = settings.get("tx_codetype", 0)
+                        data[12] = settings.get("modulation", 0)
+                        data[13] = settings.get("offset_direction", 0)
+                        data[14] = settings.get("tx_lock", 0)
+                        data[15] = settings.get("busy_channel_lock", 0)
+                        data[16] = settings.get("output_power", 0)
+                        data[17] = settings.get("bandwidth", 0)
+                        data[18] = settings.get("reverse", 0)
+                        data[19] = settings.get("dtmf_ptt_id", 0)
+                        data[20] = settings.get("dtmf_decode", 0)
+                        data[21] = settings.get("step", 0)
+                        data[22] = settings.get("scrambler", 0)
+                        data[23] = settings.get("band", 0)
+                        data[24] = scan
+                        data[25] = settings.get("compander", 0)
+                        data[26:42] = label.encode()[:15].ljust(16, b"\0")
+                    u.mem_write(out, bytes(data))
                 self.ret(scan)
             elif op == 1 and 1 <= index <= len(lists):  # APP_MR_LIST_NAME
                 label = lists[index - 1].encode()[:4]
@@ -531,6 +616,26 @@ class Emu:
             self.ret(875 if name == "fm_lo" else 1080)
         elif name == "fm_valid":
             self.ret(1)
+        elif name == "rflog_ctl" and "rflog" in sc:
+            # The scenario's RX/TX log, oldest first, the slot being the index:
+            # STATE, then OLDER (from APP_RFLOG_HEAD: the newest) and NEWER.
+            op, arg, out = self.r(0), self.r(1), self.r(2)
+            log = sc["rflog"]
+            if op == 0:                               # APP_RFLOG_STATE: on, traffic
+                self.ret(3 if log else 1)
+            elif op in (1, 2):
+                s = (len(log) - 1 if arg == 0xFFFF else arg - 1) if op == 1 else arg + 1
+                if out and 0 <= s < len(log):
+                    freq, dur, chan, flags, meter, batt, label = log[s]
+                    number = 0xFFFF if flags & 0x08 else \
+                        sum(1 for e in log[s + 1:] if not e[3] & 0x08)
+                    u.mem_write(out, struct.pack("<IHHBBBBH11s3x", freq, dur, chan, flags, meter,
+                                                 batt, 0, number, label.encode()[:10]))
+                    self.ret(s)
+                else:
+                    self.ret(-1)
+            else:
+                self.ret(0)
         elif name in ("led", "backlight_on", "backlight_update", "battery_sample", "set_agc",
                       "set_af", "audio_path", "prepare_tone", "tones_off_rx", "cfg_save",
                       "audio_scope", "tx_set_params", "tx_tone", "tx_mute", "tx_end",
@@ -565,7 +670,7 @@ class Emu:
 def aprs_home(lat_d, lat_m100, lon_d, lon_m100, hemi=0):
     """APRS TX profile prefix as APRS Edit saves it (aprs_profile.h)."""
     digits = [int(c) for c in f"{lat_d:02d}{lat_m100:04d}{lon_d:03d}{lon_m100:04d}"]
-    return struct.pack("<I", 0x37435041) + bytes([0, 0, 0, hemi]) + bytes(digits)
+    return struct.pack("<I", 0x38435041) + bytes([0, 0, 0, hemi]) + bytes(digits)
 
 
 def fox_rssi(t, rng, f=None):
@@ -612,17 +717,28 @@ def test_module(app, name):
     return module
 
 
-def aprs_audio():
+def aprs_frames():
     """Three stations on 144.800: a mobile, a digipeater, a fixed station
-    relayed by it."""
-    ax25, rx = test_module("aprsrx", "ax25"), test_module("aprsrx", "model_rx")
-    frames = [ax25.build("F4ABC-9", path=["WIDE1-1"], info="!4851.20N/00221.30E>Mobile UV-K5"),
-              ax25.build("F1ZZZ-10", path=["WIDE2-1"], info="!4847.04N/00206.09E#Digi"),
-              ax25.build("F5XYZ", path=["F1ZZZ-10*", "WIDE2-1"], info="=4855.12N/00218.40E-QRV 145.500")]
+    relayed by it (AX.25 frames, the FCS included)."""
+    ax25 = test_module("aprsrx", "ax25")
+    return [ax25.build("F4ABC-9", path=["WIDE1-1"], info="!4851.20N/00221.30E>Mobile UV-K5"),
+            ax25.build("F1ZZZ-10", path=["WIDE2-1"], info="!4847.04N/00206.09E#Digi"),
+            ax25.build("F5XYZ", path=["F1ZZZ-10*", "WIDE2-1"], info="=4855.12N/00218.40E-QRV 145.500")]
+
+
+def aprs_audio():
+    """The frames of aprs_frames(), as the receiver's audio."""
+    rx = test_module("aprsrx", "model_rx")
     adc = []
-    for k, frame in enumerate(frames):
+    for k, frame in enumerate(aprs_frames()):
         adc += rx.channel(rx.sine_wave(frame), "raw", 300, 0, 0, k + 1, gap_ms=300)
     return adc, rx.FS_ADC
+
+
+def aprs_log():
+    """The firmware's APRS log as APRS RX browses it (aprs_ctl): the frames of
+    aprs_frames(), logged 1.2 s apart from 1 s on (ms, frame, dBm)."""
+    return [(1000.0 + 1200.0 * k, frame, -88 + 3 * k) for k, frame in enumerate(aprs_frames())]
 
 
 def aprs_frame_audio():
@@ -806,7 +922,7 @@ SCENARIOS = {
                      handoff=sonde_meteo("206-1-01234", 63)),
     "sondemrz": dict(shots=[("main", 1500)], rssi=sonde_rssi, freq=40350000, handoff_from="GeoNav",
                      handoff=sonde_meteo("MRZ123456", 63)),
-    "aprsrx": dict(shots=[("main", 5500)], audio=aprs_audio, freq=14480000, rssi=steady_rssi(-88)),
+    "aprsrx": dict(shots=[("main", 5500)], aprs_log=aprs_log, freq=14480000, rssi=steady_rssi(-88)),
     "aisrx": dict(shots=[("main", 3000)], audio=ais_audio, freq=16197500, rssi=steady_rssi(-91)),
     "pocsagrx": dict(shots=[("main", 4500)], fsk=pocsag_fsk, freq=43998750, rssi=steady_rssi(-79)),
     "acarsrx": dict(shots=[("main", 3000)], audio=acars_audio, freq=13152500, rssi=steady_rssi(-94)),
@@ -827,7 +943,6 @@ SCENARIOS = {
     # The CW keyers on the 2 m CW segment, APRS TX on the APRS frequency.
     "cwkeyer": dict(shots=[("main", 3000)], freq=14405000),
     "cwusb": dict(shots=[("main", 3000)], freq=14405000),
-    "cwqsoauto": dict(shots=[("main", 1500)], freq=14405000),
     "aprstx": dict(shots=[("main", 3000)], freq=14480000),
     "spectrum3d": dict(shots=[("main", 6000)], rssi=band_rssi, freq=14550000),
     # The same APRS traffic: the digipeater relays it, the TNC hands it to the host.
@@ -836,6 +951,18 @@ SCENARIOS = {
                     usb_host=True),
     "sigfind": dict(shots=[("main", 3000)], audio=lambda: tones_audio((1000, 200)), rssi=steady_rssi(-82)),
     # A few memory channels in three scan lists, for the mr service.
+    # A morning's RX/TX log, newest at the top: (frequency in 10 Hz, seconds,
+    # channel or 0xFFFF for the VFO, flags TX 0x01 / session 0x08, S-meter or
+    # power, battery centivolts above 6 V, channel name).
+    "rflog": dict(shots=[("main", 1500)],
+                  rflog=[(14550000, 0, 0xFFFF, 0x08, 0, 0xFF, ""),
+                         (44600625, 3, 40, 0, 4, 190, "PMR 1"),
+                         (14550000, 15, 0xFFFF, 0x01, 6, 186, ""),
+                         (14480000, 1, 12, 0, 5, 186, "APRS"),
+                         (43350000, 5, 0xFFFF, 0, 3, 185, ""),
+                         (14577500, 23, 3, 0, 7, 184, "PARIS R7"),
+                         (14517500, 8, 3, 0x01, 7, 182, "PARIS R7"),
+                         (14577500, 12, 3, 0, 19, 182, "PARIS R7")]),
     "channelbook": dict(shots=[("main", 1500)], lists=["2M", "70CM", "PMR"],
                         channels=[(14550000, "CALL 2M", 1), (14565000, "R2 RELAIS", 1),
                                   (14480000, "APRS", 1), (14580000, "ISS", 1),

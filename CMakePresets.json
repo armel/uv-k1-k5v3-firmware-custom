@@ -86,15 +86,16 @@
                 "ENABLE_FEAT_F4HWN_BEAM": false,
                 "ENABLE_FEAT_F4HWN_FOXHUNT": false,
                 "ENABLE_FEAT_F4HWN_BEACON": false,
+                "ENABLE_FEAT_F4HWN_APRS": false,
                 "ENABLE_FEAT_F4HWN_ACTION_PICKER": false,
                 "ENABLE_FEAT_F4HWN_RXTX_LOG": false,
-                "ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP": false,
                 "ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER": false,
                 "ENABLE_FEAT_F4HWN_LOGO": false,
                 "ENABLE_FEAT_F4HWN_LOGO_SAV": false,
                 "ENABLE_FEAT_F4HWN_MENU_CAT": false,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT": false,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG": false,
+                "ENABLE_FEAT_F4HWN_CPY_CFG": false,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY": false,
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": false,
                 "ENABLE_FEAT_F4HWN_FW_ASSETS": false,
@@ -103,7 +104,7 @@
                 "ENABLE_UART_RW_BK_REGS": false,
                 "ENABLE_SWD": false,
                 "VERSION_STRING_1": "v0.22",
-                "VERSION_STRING_2": "v7.0.0"
+                "VERSION_STRING_2": "v8.0.0"
             }
         },
         {
@@ -121,7 +122,7 @@
             "inherits": "default",
             "cacheVariables": {
                 "ENABLE_NO_HEAP": true,
-                "ENABLE_SPECTRUM": true,
+                "ENABLE_SPECTRUM": false,
                 "ENABLE_FMRADIO": true,
                 "ENABLE_VOX": true,
                 "ENABLE_AIRCOPY": false,
@@ -141,8 +142,8 @@
                 "ENABLE_FEAT_F4HWN_BEAM": false,
                 "ENABLE_FEAT_F4HWN_FOXHUNT": false,
                 "ENABLE_FEAT_F4HWN_BEACON": false,
+                "ENABLE_FEAT_F4HWN_APRS": true,
                 "ENABLE_FEAT_F4HWN_RXTX_LOG": true,
-                "ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP": false,
                 "ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER": true,
                 "ENABLE_FEAT_F4HWN_QRCODE": true,
                 "ENABLE_FEAT_F4HWN_MEM": true,
@@ -152,33 +153,17 @@
                 "ENABLE_FEAT_F4HWN_ACTION_PICKER": true,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT": true,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG": true,
+                "ENABLE_FEAT_F4HWN_CPY_CFG": false,
                 "ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_INFO": true,
-                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": false,
+                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
                 "ENABLE_FEAT_F4HWN_FW_ASSETS": true,
                 "ENABLE_FEAT_F4HWN_SET_FNT": true,
                 "ENABLE_SWD": true,
                 "EDITION_STRING": "Fusion",
                 "TARGET": "f4hwn.fusion"
-            }
-        },
-        {
-            "name": "Service",
-            "inherits": "Fusion",
-            "cacheVariables": {
-                "ENABLE_AIRCOPY": true,
-                "ENABLE_AIRCOPY_UART": true,
-                "ENABLE_AIRCOPY_FLASH": true,
-                "ENABLE_FEAT_F4HWN_BEAM": true,
-                "ENABLE_FEAT_F4HWN_RESCUE_OPS": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_APPS": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_INFO": false,
-                "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
-                "EDITION_STRING": "Service",
-                "TARGET": "f4hwn.service"
             }
         }
     ],
@@ -190,10 +175,6 @@
         {
             "name": "Fusion",
             "configurePreset": "Fusion"
-        },
-        {
-            "name": "Service",
-            "configurePreset": "Service"
         }
     ]
 }

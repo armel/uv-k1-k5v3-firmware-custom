@@ -27,6 +27,7 @@
     #include "app/beam.h"
 #endif
 #include "app/app.h"
+#include "app/aprs.h"
 #include "app/chFrScanner.h"
 #include "app/dtmf.h"
 #ifdef ENABLE_FLASHLIGHT
@@ -127,9 +128,6 @@ void (*const ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKey
     [DISPLAY_AIRCOPY] = &AIRCOPY_ProcessKeys,
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    [DISPLAY_RXTX_LOG] = &RXTX_LOG_ProcessKeys,
-#endif
 };
 
 static_assert(ARRAY_SIZE(ProcessKeysFunctions) == DISPLAY_N_ELEM);
@@ -1598,6 +1596,9 @@ void APP_Update(void)
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_FEAT_F4HWN_APRS
+            || gAprsRxActive      // power save calls BK4819_Sleep() which kills APRS RX
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
             || gFmRadioMode
 #endif
@@ -1869,9 +1870,6 @@ void APP_TimeSlice10ms(void)
 
     SETTINGS_SaveVfoIndicesFlush();
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    RXTX_LOG_Task10ms();
-#endif
 
     BACKLIGHT_Update();
 

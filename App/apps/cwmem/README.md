@@ -31,8 +31,9 @@ to: it only says to open it from a keyer, and `EXIT` leaves.
 | `6` | `QRZ?` |
 | `7`, `8`, `9` | custom messages, set in CW Mem Edit (defaults: `UR RST 599 599`, `NAME`, `QTH`) |
 
-- `<call>` is the callsign set in CW Mem Edit or, when none is set, the
-  callsign of the boot message (LINE 1), as APRS TX does.
+- `<call>` is the radio's `MyCall` callsign (Radio menu, or the CW Mem Edit
+  `CALL` line), as APRS TX does. While it is empty, the key 2 capsule reads
+  `Set MyCall` and the messages go out without a callsign.
 - `<NR>` is the serial number, sent with three digits at least (`001`), from
   1 to 9999. It is kept in CW Mem's configuration.
 - A message is keyed with the keyer's timing: the same ramps and trims as the
@@ -69,7 +70,7 @@ when CW USB starts again keys at once.
 
 ## Storage
 
-- The callsign and the three custom messages are a 110-byte block at the start
+- The three custom messages are a 100-byte block at the start
   of CW Mem's assets (`cwmem_user.h`). CW Mem only reads it; CW Mem Edit
   writes it through the configuration proxy, as APRS Edit does for APRS TX.
   Installing or updating CW Mem with UV Studio resets them to the defaults.

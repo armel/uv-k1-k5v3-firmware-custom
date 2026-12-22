@@ -130,9 +130,7 @@
 #ifdef ENABLE_FEAT_F4HWN_VOL
     MENU_ITEM("SetVol",      MENU_SET_VOL       )
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-    MENU_ITEM("SetKey",      MENU_SET_KEY       )
-#endif
+    MENU_ITEM("SetKey",      MENU_SET_KEY       ) // RescueOps key, N/A without it
 #ifdef ENABLE_NOAA
     MENU_ITEM("SetNWR",      MENU_NOAA_S    )
 #endif
@@ -144,10 +142,21 @@
 #endif
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     MENU_ITEM("SetCfg",      MENU_SET_CFG       ) // load another settings bank
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+    MENU_ITEM("CpyCfg",      MENU_CPY_CFG       ) // copy the active bank onto another
+#endif
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
     MENU_ITEM("SetFnt",      MENU_SET_FNT       )
 #endif
+#endif
+    MENU_ITEM("MyCall",      MENU_MY_CALL       ) // station callsign for the apps
+    // In every edition, N/A without APRS_OPTIONS_AVAILABLE (settings.h).
+    MENU_ITEM("AprsRx",      MENU_APRS          ) // background APRS RX at power-on
+    MENU_ITEM("AprsAk",      MENU_APRS_ACK      ) // auto-ACK numbered direct messages
+    MENU_ITEM("AprsBn",      MENU_APRS_BCN      ) // beacon with APRS's saved interval
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    MENU_ITEM("RfLog",       MENU_RF_LOG        ) // RX/TX logging (the RF Log app shows it)
 #endif
     // hidden menu items from here on
     // enabled if pressing both the PTT and upper side button at power-on

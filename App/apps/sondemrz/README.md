@@ -144,6 +144,12 @@ less front-end attenuation without leaving the app. A valid file contains two
 distinct UTC updates (six RF repeats each), therefore the expected final
 counter is `FRAME 2`, not 12.
 
+## Paged Sonde app
+
+The paged **Sonde** app (`../sonde`) includes `decmrz.c` as is, with the
+three other decoders: a change to the decoder applies to both apps, and
+its host tests cover both.
+
 ## Version
 
 Current: **v0.3**.

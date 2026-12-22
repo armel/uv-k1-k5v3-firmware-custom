@@ -2,36 +2,42 @@
 
 Receive-only VHF ACARS overlay for the Fusion firmware. Its presentation and
 controls follow APRS RX: a compact status bar, the tuned frequency, signal
-level, scrollable payload text and a three-message history.
+level, scrollable payload text and a message history, kept in flash across
+`EXIT` and a switch-off (see "History in flash"). It needs a firmware of API
+level 5 or later, with the app pool.
 
 ## Use
 
 1. Select an AM channel on a local ACARS frequency.
 2. Launch **ACARS RX** from Apps.
-3. Use **UP/DOWN** to scroll a long message and browse the last three messages,
+3. Use **UP/DOWN** to scroll a long message and browse the messages kept,
    **\*** to switch between the normal and compact views, **1** to enable or
    mute the speaker, **F** to switch between decoded and raw payloads, **2** to
-   clear the history and counters, and **EXIT** to leave. The selected display
-   size and speaker state are saved within 2 s of a change, even if the radio
-   is then switched off in the app. To avoid noise bursts while
-   waiting, the speaker opens only after a complete ACARS header is recognized.
+   clear the history (in flash too) and counters, and **EXIT** to leave. The
+   selected display size and speaker state are saved within 2 s of a change,
+   even if the radio is then switched off in the app. To avoid noise bursts
+   while waiting, the speaker opens only after a complete ACARS header is
+   recognized.
 
 For Paris, start with **131.525 MHz**, then try **131.725 MHz** and
 **131.825 MHz**. Reception depends on local traffic, antenna and obstructions.
 
 The normal view uses the regular 18-character font and shows three payload
 rows. The compact view uses the 32-character tiny font and shows four rows, as
-in APRS RX. The header shows the aircraft address and flight identifier. A
-leading `.` used to pad a six-character registration to the seven-character
-ACARS address field is hidden. The label and printable application text follow
+in APRS RX. The header shows the aircraft address and flight identifier and,
+once several messages are kept, a capsule such as `2/30`: the message shown
+and those kept, 1 being the newest. A leading `.` used to pad a
+six-character registration to the seven-character ACARS address field is
+hidden. The label and printable application text follow
 below. On downlinks, the four-character message sequence and duplicated flight
 identifier are hidden; short blocks are shown from their first payload byte.
 ACARS payloads are terse operational messages; many are not intended to be
 human-friendly.
 
-The bottom line shows the captured signal level, `RX` for the total number of
-valid frames received since launch and `FIX` for the subset that required
-parity-bit repair before passing the BCS check.
+Once a message has been received since launch, the bottom line shows the
+signal level of the message shown, `RX` for the total number of valid frames
+received since launch and `FIX` for the subset that required parity-bit repair
+before passing the BCS check.
 
 The decoded view identifies link tests (`Q0`), Media Advisory (`SA`), MIAM
 (`MA`) and ARINC 622 ATS payloads (`A6`, `AA`, `B6`, `BA`). For `H1`, it also
@@ -40,12 +46,49 @@ example `SUB M1 MFI B6`, before showing the remaining application data. Unknown
 labels fall back to their raw payload. This deliberately does not claim to
 decode proprietary airline fields or the complete ASN.1 ARINC 622 payload.
 
-While no valid message has been accepted, the main payload area stays clear and
-the row below the frequency reports the ADC audio peak-to-peak level and three
-counters: `SYN` for detected ACARS headers, `CRC` for checksum failures and
+While no valid message has been received since launch, the row below the
+frequency reports the ADC audio peak-to-peak level and three counters (the
+payload area shows the last message kept in flash, if any, else stays
+clear): `SYN` for detected ACARS headers, `CRC` for checksum failures and
 `PAR` for parity failures. Counters above 99 are displayed as `99+` so the
 line always fits. A changing ADC value with `SYN 0` means audio reaches the
 application but the modem has not locked.
+
+## History in flash
+
+The last three messages wait in RAM, and the app reads every message through
+the firmware's record log (`rec_log`, API level 5, see `app_api.h`). Packed
+with `--log-sectors 2` (the APP_FLAG_LOG field), the app gets two 4 KiB pages
+of the app pool of its own, past its 4 KiB of code, and the log keeps the
+messages there:
+
+- a message takes the room its text needs: 29 bytes of address, label,
+  flight, sublabel, MFI, direction, level and length, then its characters,
+  rounded up to 4, behind an 8-byte tag (the power-on it came in and the bytes kept, then an
+  end mark written last). The text of a block is 220 characters at most
+  (ARINC 618); a downlink's first ten, its sequence number and flight, are
+  not kept, as before:
+
+  | Characters | Bytes in flash | Messages a sector | In the two |
+  |---|---|---|---|
+  | none | 40 | 102 | 204 |
+  | 50 | 88 | 46 | 92 |
+  | 100 | 140 | 29 | 58 |
+  | 220 (the most) | 260 | 15 | 30 |
+
+- the messages go there while the modem waits for a pre-key, never inside a
+  block: about 2 ms a message. Until then they wait in RAM and are shown
+  first;
+- when the next message does not fit in the newest sector, it erases the
+  other one first (35 ms typically, 300 ms at worst) and that sector's
+  messages, the oldest, are dropped at once: about half of the history. The
+  capsule shows it, then climbs again;
+- the messages survive `EXIT` and a switch-off (those in RAM are written on
+  `EXIT`; a switch-off loses only those not written yet). Reinstalling or
+  updating the app erases its log sectors, its history with it.
+
+UV Studio installs it in any free slot of the app pool, with its log
+sectors: 16 KiB of flash in all (header page, code, two log sectors).
 
 ## Decoder
 

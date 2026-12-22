@@ -87,6 +87,11 @@ static inline uint32_t BankMap(uint32_t Address)
 }
 #endif
 
+uint32_t PY25Q16_MapAddress(uint32_t Address)
+{
+    return BankMap(Address);
+}
+
 static inline void CS_Assert()
 {
     GPIO_ResetOutputPin(CS_PIN);
@@ -328,7 +333,8 @@ void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size)
 }
 #endif
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 // Raw physical erase/program backing the host dump/restore UART commands.
 // Every mutation drops the sector cache so the normal logical write path can
 // never trust stale data afterwards.

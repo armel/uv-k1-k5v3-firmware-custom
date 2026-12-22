@@ -1,4 +1,4 @@
-# ATIS DSC RX (overlay app)
+# DSC RX (overlay app)
 
 Receives the **VHF DSC** (Digital Selective Calling, ITU-R M.493) of marine
 **channel 70** (156.525 MHz) and shows each call: what it is (distress,
@@ -7,10 +7,11 @@ distress acknowledgement or relay, urgency, safety, routine, test), who sent it
 position. A new distress or urgency call is signalled three times: the
 screen inverted, the green LED and a beep. Receive only.
 
-It is the companion of [ATIS RX](../atisrx/README.md): ATIS is a DSC call with
-format specifier 121, sent on the working channels of the inland waterways.
+It is the companion of [ATIS RX](../atisrx/README.md): ATIS reuses parts of the
+DSC signalling and coding scheme with format specifier 121, but is a separate
+identification system sent on the working channels of the inland waterways.
 The two apps share the modulation, the ten-unit code and the receive path;
-ATIS DSC RX reads the variable-length calls of channel 70.
+DSC RX reads the variable-length calls of channel 70.
 
 ## Status
 
@@ -18,14 +19,15 @@ ATIS DSC RX reads the variable-length calls of channel 70.
 |---|---|
 | Call format (`test/dsc.py`) | Built from ITU-R M.493 (annex 1); an ATIS sequence built with it is bit for bit the one of `atisrx/test/atis.py` (ETSI EN 300 698 annex C) |
 | Receive model (`test/model_dsc.py`) | ATIS RX's channel and front end with the DSC sequence decoder, in the standard FM audio path the app reads: the 7 test calls decoded from the Flipper files, with +-4 kHz offset, +-1 % clock, noise up to 3000 Hz rms, sine FSK from -6 to +4.2 dB of twist; the bad error check rejected; nothing out of 60 s of noise. The samples captured on a UV-K1 (`test/captures/`) check the slicers: 99.5 to 100 % of the bits right |
-| Radio app (`atisdscrx_app.c`) | v0.2, functionally identical to v0.10, 3656 B of code. Host test (`test/host_test.py`, the app compiled for the host): the 7 calls shown as expected, three alerts for a distress or urgency call, none otherwise, two calls in a row, nothing from the bad error check or 30 s of noise, 93 to 94 of 96 calls with the radio's key-scan and blit gaps |
+| Radio app (`atisdscrx_app.c`) | v0.4 source. Last measured v0.2 build: 3656 B of code. Host test (`test/host_test.py`, the app compiled for the host): the 7 calls shown as expected, three alerts for a distress or urgency call, none otherwise, two calls in a row, nothing from the bad error check or 30 s of noise, 93 to 94 of 96 calls with the radio's key-scan and blit gaps |
 | On the radio | **Tested on a UV-K1** with a LimeSDR sending sine FSK on 433.650 MHz (-56 dBm, radio 1 m away): v0.10 decoded 10/10 distress calls at each of 1.5, 2.5 and 3.5 kHz of deviation (v0.9, slicers 5:4, 4:3, 3:2: distress acknowledgement 10/10, urgency 10/10, routine 9/10, distress 9/10). The three alerts seen through K5Viewer |
 | On air | Not tested yet with a real DSC call on channel 70 |
 
-Version 0.2 normalizes the application version from `0.10` to the `X.Y`
-format. It does not change the decoder or runtime behavior; the radio test
-record above therefore remains attributed to the package that was actually
-tested, v0.10.
+Version 0.4 renames the application from `ATIS DSC RX` to `DSC RX`; the
+decoder and runtime behavior are unchanged. Version 0.2 normalized the
+application version from `0.10` to the `X.Y` format. The radio test record
+above therefore remains attributed to the package that was actually tested,
+v0.10.
 
 ### The slicer weights
 
@@ -37,8 +39,8 @@ the 2100 Hz tone 1.3 to 3 dB down), and on them only 3:2 gave the right bits
 (98 to 99 %), 1:1 70 to 78 % and 2:3 about 60 %: a decoder resting on one
 slicer, which lost 4 calls in 10. The right decisions lie around 4:3; over six
 captures (1.5 to 3.5 kHz of deviation), 5:4, 4:3 and 7:5 keep 99.5 to 100 % of
-the bits right in every one, while 6:5 and 3:2 fall to 84 % in one of them. ATIS
-DSC RX runs 5:4, 4:3 and 7:5. The flat RAW path of the model no longer decodes with them; the app does
+the bits right in every one, while 6:5 and 3:2 fall to 84 % in one of them. DSC
+RX runs 5:4, 4:3 and 7:5. The flat RAW path of the model no longer decodes with them; the app does
 not use it. ATIS RX shares the front end and may well gain from the same
 weights on a UV-K1.
 
@@ -46,7 +48,7 @@ weights on a UV-K1.
 
 1. Tune the VFO (FM) to **156.525 MHz** (channel 70), or to **433.650 MHz**
    for the Flipper Zero bench files.
-2. Launch ATIS DSC RX. `WAIT` shows in the status bar, the frequency and
+2. Launch DSC RX. `WAIT` shows in the status bar, the frequency and
    `CH 70` on the screen, until a first call.
 3. Each call comes to the front of the list; a distress or urgency call
    flashes the screen and the LED and beeps, three times (the beep is heard

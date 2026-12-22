@@ -29,6 +29,9 @@ extern uint8_t  gScanMixEditorCursor;
 extern uint32_t gScanMixEditorMask;
 
 int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax);
+/* A menu that has no effect here (N/A): shown in every edition with its kept
+ * value and the N/A badge, but not editable. */
+bool MENU_IsUnavailable(uint8_t menu_id);
 void MENU_AcceptSetting(void);
 void MENU_ShowCurrentSetting(void);
 void MENU_StartCssScan(void);

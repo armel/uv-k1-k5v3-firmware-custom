@@ -449,14 +449,21 @@ static void ScanProgress_DrawGaugeLine(uint8_t line, uint32_t current_index, uin
 
 static inline uint8_t ScanProgress_DecimalDigits(uint32_t value)
 {
-    return sprintf(NULL, "%u", value);
+    uint8_t digits = 1;
+
+    while (value >= 10u) {
+        value /= 10u;
+        digits++;
+    }
+
+    return digits;
 }
 
-static void ScanProgress_FormatIndex(char *out, size_t out_size, uint32_t current_index, uint32_t total, uint8_t width)
+static void ScanProgress_FormatIndex(char *out, uint32_t current_index, uint32_t total, uint8_t width)
 {
-    snprintf(out, out_size, "%0*u/%u",
-             width, (unsigned int)current_index,
-             (unsigned int)total);
+    /* text[] has room for both uint32_t values, the slash and the terminator. */
+    sprintf(out, "%0*u/%u", width,
+            (unsigned int)current_index, (unsigned int)total);
 }
 
 static uint8_t ScanProgress_NextPriorityLabel(uint8_t current_label, uint8_t state_mask)
@@ -655,7 +662,7 @@ static bool UI_DrawScanProgress(void)
 
     const uint8_t width = ScanProgress_DecimalDigits(total);
 
-    ScanProgress_FormatIndex(text, sizeof(text), current_index, total, width);
+    ScanProgress_FormatIndex(text, current_index, total, width);
 
     uint8_t extra_offset = 0;
 
@@ -1861,7 +1868,8 @@ void UI_DisplayMain(void)
         {   // user entering a frequency
             const char * ascii = INPUTBOX_GetAscii();
             bool isGigaF = frequency>=_1GHz_in_KHz;
-            sprintf(String, "%.*s.%.3s", 3 + isGigaF, ascii, ascii + 3 + isGigaF);
+            sprintf(String, isGigaF ? "%.4s.%.3s" : "%.3s.%.3s",
+                    ascii, ascii + 3 + isGigaF);
 #ifdef ENABLE_BIG_FREQ
             if(!isGigaF) {
                 // show the remaining 2 small frequency digits

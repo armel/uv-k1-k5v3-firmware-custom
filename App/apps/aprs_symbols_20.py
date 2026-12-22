@@ -8,7 +8,7 @@ copy an icon straight from external flash to the framebuffer.
 
 The masks were validated pixel by pixel with
 aprsrx/test/aprs_symbols_20_editor.html and are packed here from its export
-aprsrx/test/aprs_symbols_20_edited_v3.json.
+aprsrx/test/aprs_symbols_20_edited_v4.json.
 """
 
 WIDTH = 20
@@ -22,6 +22,7 @@ CODES = (
     "/I", "/m", "/K", "/O", "/P", "/s", "/R", "/v",
     "/y", "/T", "/U", "/V", "\\#", "\\&", "\\-", "/W",
     "\\_", "\\0", "E0", "/Q", "/`", "YY", "\\^", "\\Y",
+    "\\c",
 )
 
 _HEX = """
@@ -73,6 +74,7 @@ e0e0e0e0e0e0e0e0e0e0e0e0e0e00080808000003f1fcfefcf1f3f1fcfefcf1f3f3f13cfe8c81f3c
 000000000000c06070607f60c080000000000000000000000000ff5455fd5554ff0f0000000000000000000000000103030303030100000000000000
 008000000000001090f0f0901000000000008000030703030303034347ffff4743030303030307030000000000000000000000000000000000000000
 00000000000080c0e0c0fefe8000000000000000000000000000ffa8faaafaa8ffff0000000000000000000000000102030203020301000000000000
+0080e070180c0c06c67676c6060c0c1870e08000001f7fe080303c2721202021273c3080e07f1f000000000001030306060606060603030100000000
 """
 
 def _lowered(masks):
@@ -90,5 +92,5 @@ def _lowered(masks):
 
 BITMAPS = _lowered(bytes.fromhex(_HEX))
 
-if len(CODES) != 48 or len(BITMAPS) != len(CODES) * BYTES_PER_ICON:
+if len(CODES) != 49 or len(BITMAPS) != len(CODES) * BYTES_PER_ICON:
     raise ValueError("invalid APRS 20x20 symbol table")

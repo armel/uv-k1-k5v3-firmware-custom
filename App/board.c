@@ -24,6 +24,9 @@
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     #include "apps/app_overlay.h"
 #endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
+#endif
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_gpio.h"
 #include "py32f071_ll_rcc.h"
@@ -177,17 +180,35 @@ void BOARD_ADC_Init(void)
 void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
 {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    /* An overlay app may hold the ADC on PA4 (RX audio capture): the battery
-     * channel back for this conversion, whoever asks for it. */
+    /* An overlay app may hold the ADC on PA4 (RX audio capture): this puts
+     * the battery channel back for this conversion, whoever asks for it. */
     const bool capture = APP_AfCaptureYieldAdc();
 #endif
-    LL_ADC_REG_StartConversionSWStart(ADC1);
-    while (!LL_ADC_IsActiveFlag_EOS(ADC1))
-        ;
-    LL_ADC_ClearFlag_JEOS(ADC1);
-
-    *pVoltage = LL_ADC_REG_ReadConversionData12(ADC1);
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    /* Background APRS RX samples PA4 from a 9.6 kHz interrupt: mask it and hand
+     * channel 8 back, or the battery would read the audio as a low voltage. */
+    const bool aprsCapture = APRS_AdcYield();
+#endif
+    /* EOC (LL's EOS) may still be set by an earlier conversion: the wait
+     * below would then end at once and return that conversion, a PA4 sample
+     * under a capture. Clear it before each start (as the UV-K10 Pro does).
+     * Two conversions, the first dropped: the sample-and-hold may still hold
+     * the RX audio level of PA4, from a capture open now or one that has just
+     * ended (the channel is then already back on the battery). About 4.5 us
+     * more per reading. */
+    for (uint8_t n = 2u; n; n--) {
+        LL_ADC_ClearFlag_EOS(ADC1);
+        LL_ADC_REG_StartConversionSWStart(ADC1);
+        while (!LL_ADC_IsActiveFlag_EOS(ADC1))
+            ;
+        *pVoltage = LL_ADC_REG_ReadConversionData12(ADC1);
+    }
+    LL_ADC_ClearFlag_EOS(ADC1);
     *pCurrent = 0;
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    if (aprsCapture)
+        APRS_AdcResume();
+#endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     if (capture)
         APP_AfCaptureResumeAdc();

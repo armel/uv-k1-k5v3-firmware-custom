@@ -39,6 +39,15 @@ uint8_t MB_BootResolveState(void);
 uint8_t MB_GetRunningSlot(void);
 uint8_t MB_GetActiveBank(void);
 
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+/* CpyCfg choice `index` (0..MB_BANK_COUNT-2) to its destination bank: every
+ * bank but the active one, the source of the copy. */
+static inline uint8_t MB_CopyTarget(uint8_t index)
+{
+    return index < MB_GetActiveBank() ? index : (uint8_t)(index + 1u);
+}
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
 /* Switch the live external-flash mapping after MB_SetActiveBank() has safely
  * committed the persistent marker. The caller must then reload all settings. */

@@ -462,13 +462,15 @@ static void mb_spi_polled_mode(void)
  * CRC-32 of `len` bytes of external flash starting at `addr`, read in ONE
  * continuous polled transfer (command 0x03, CS held low, auto-incrementing
  * address). This avoids issuing hundreds of tiny back-to-back DMA reads through
- * PY25Q16_ReadBuffer(), which is not reliable at that rate.
+ * PY25Q16_ReadBuffer(), which is not reliable at that rate. `crc` is the CRC
+ * of the bytes before (0 for none), as zlib.crc32(data, crc) continues one:
+ * the overlay loader checks an app spread over several pages that way.
  */
 #define MB_READ_CHUNK 2048u
 
-static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
+static uint32_t mb_ext_crc32(uint32_t crc, uint32_t addr, uint32_t len)
 {
-    uint32_t crc = 0xFFFFFFFFu;
+    crc ^= 0xFFFFFFFFu;
 
     mb_spi_polled_mode();
 
@@ -502,21 +504,31 @@ static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
 
     return crc ^ 0xFFFFFFFFu;
 }
+#define mb_ext_image_crc32(addr, len) mb_ext_crc32(0u, (addr), (len))
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
-uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc)
 {
-    if (out_crc == NULL || length == 0u ||
+    if (crc == NULL || length == 0u ||
         address > PY25Q16_TOTAL_SIZE || length > PY25Q16_TOTAL_SIZE - address)
         return MB_ERR_SIZE;
 
     mb_spi_err = 0;
-    const uint32_t crc = mb_ext_image_crc32(address, length);
+    const uint32_t out = mb_ext_crc32(*crc, address, length);
     if (mb_spi_err)
         return MB_ERR_SPI;
 
-    *out_crc = crc;
+    *crc = out;
     return MB_OK;
+}
+
+uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+{
+    if (out_crc == NULL)
+        return MB_ERR_SIZE;
+    *out_crc = 0u;
+    return MB_ExternalFlashCrc32Continue(address, length, out_crc);
 }
 #endif
 
@@ -1170,6 +1182,52 @@ uint8_t MB_BankErase(uint8_t bank)
 
     return MB_OK;
 }
+
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress)
+{
+    if (src >= MB_BANK_COUNT || dst >= MB_BANK_COUNT || src == dst)
+        return MB_ERR_SLOT;
+
+    const uint32_t from = MB_BankBase(src);
+    const uint32_t to   = MB_BankBase(dst);
+    uint8_t page[MB_EXT_PAGE];
+
+    /* The destination changes behind the driver's back (see MB_BankErase). */
+    PY25Q16_InvalidateCache();
+
+    mb_spi_err = 0;
+    mb_spi_polled_mode();
+    for (uint32_t off = 0; off < MB_BANK_SIZE; off += MB_EXT_PAGE)
+    {
+        if ((off & (MB_EXT_SECTOR - 1u)) == 0u)
+        {
+            if (!mb_ext_sector_erase(to + off))
+                return MB_ERR_SPI;
+            if (progress)
+                progress(off, MB_BANK_SIZE);
+        }
+
+        mb_ext_read(from + off, page, MB_EXT_PAGE);
+        if (mb_spi_err)
+            return MB_ERR_SPI;
+
+        bool erased = true;
+        for (uint32_t i = 0; i < MB_EXT_PAGE && erased; i++)
+            erased = page[i] == 0xFFu;
+        if (!erased && !mb_ext_page_program(to + off, page, MB_EXT_PAGE))
+            return MB_ERR_SPI;
+    }
+
+    const uint32_t crc_from = mb_ext_image_crc32(from, MB_BANK_SIZE);
+    const uint32_t crc_to   = mb_ext_image_crc32(to, MB_BANK_SIZE);
+    if (mb_spi_err)
+        return MB_ERR_SPI;
+    if (progress)
+        progress(MB_BANK_SIZE, MB_BANK_SIZE);
+    return crc_from == crc_to ? MB_OK : MB_ERR_CRC;
+}
+#endif
 
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */

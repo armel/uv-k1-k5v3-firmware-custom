@@ -24,10 +24,16 @@
     #include "app/fm.h"
 #endif
 #include "app/generic.h"
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     #include "app/action.h"
 #endif
 #include "app/menu.h"
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    #include "app/rxtx_log.h"
+#endif
 #include "app/scanner.h"
 #include "audio.h"
 #include "board.h"
@@ -94,6 +100,12 @@ static void MENU_ApplyConfigBank(uint8_t bank)
 
     MB_ApplyBankMapping(bank);
     SETTINGS_InitEEPROM(true);
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    APRS_LoadSetting();   /* the APRS options are per bank, as the other settings */
+#endif
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+    RXTX_LOG_ReloadSetting();   /* RfLog too */
+#endif
 
     /* These shadows preserve the configured RX mode while scan and Full Watch
      * temporarily alter the live values. They must follow the new bank. */
@@ -240,6 +252,42 @@ static const MenuSetting gMenuSettings[] = {
 #undef MENU_SETTING
 };
 
+#ifndef ENABLE_FEAT_F4HWN_APRS
+/* The APRS_OPT_* flag of an APRS menu without the APRS service. */
+static uint8_t MENU_AprsOption(uint8_t menu_id)
+{
+    return menu_id == MENU_APRS ? APRS_OPT_LISTEN :
+           menu_id == MENU_APRS_ACK ? APRS_OPT_ACK : APRS_OPT_BEACON;
+}
+#endif
+
+bool MENU_IsUnavailable(uint8_t menu_id)
+{
+    switch (menu_id) {
+#ifndef APRS_OPTIONS_AVAILABLE
+    case MENU_APRS:
+    case MENU_APRS_ACK:
+    case MENU_APRS_BCN:
+        return true;    // no APRS service or no overlay apps
+#endif
+#ifndef ENABLE_FEAT_F4HWN_RESCUE_OPS
+    case MENU_SET_KEY:
+        return true;    // no RescueOps
+#endif
+    default:
+        return false;
+    }
+}
+
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+/* MB_BankCopy progress: redraw CpyCfg with its gauge (UI_DisplayMenu blits). */
+static void MENU_CpyCfgProgress(uint32_t done, uint32_t total)
+{
+    gCpyCfgProgress = (uint8_t)(total ? done * 64u / total : 64u);
+    UI_DisplayMenu();
+}
+#endif
+
 static const MenuSetting *MENU_FindSetting(uint8_t id)
 {
     for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettings); i++)
@@ -289,6 +337,16 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_F_LOCK:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_F_LOCK) - 1;
+            break;
+
+        case MENU_APRS:
+        case MENU_APRS_ACK:
+        case MENU_APRS_BCN:
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+#endif
+            //*pMin = 0;
+            *pMax = 1;
             break;
 
         case MENU_TXP:
@@ -351,6 +409,11 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = MB_BANK_COUNT - 1;
             break;
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        case MENU_CPY_CFG:   /* every bank but the active one (MB_CopyTarget) */
+            *pMax = MB_BANK_COUNT - 2;
+            break;
+#endif
 #endif
 
         case MENU_COMPAND:
@@ -502,12 +565,10 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
                 *pMax = ARRAY_SIZE(gSubMenu_SET_NFM) - 1;
                 break;
         #endif
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
             case MENU_SET_KEY:
                 //*pMin = 0;
                 *pMax = 4;
                 break;
-        #endif
 #endif
 
         case MENU_VOL: {
@@ -689,6 +750,10 @@ void MENU_AcceptSetting(void)
             SETTINGS_SaveChannelName(gSubMenuSelection, edit);
             return;
 
+        case MENU_MY_CALL:
+            SETTINGS_SaveMyCall(edit);
+            return;
+
         case MENU_S_PRI_CH_1:
             gEeprom.SCANLIST_PRIORITY_CH[0] = gSubMenuSelection;
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
@@ -867,6 +932,25 @@ void MENU_AcceptSetting(void)
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_350TX:
             gSetting_350TX = gSubMenuSelection;
+            break;
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+            RXTX_LOG_SetEnabled(gSubMenuSelection != 0);
+            break;
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
+            // Saved in its own record and applied now, not through gEeprom.
+            APRS_SetAutoListen(gSubMenuSelection != 0);
+            break;
+        case MENU_APRS_ACK:
+            APRS_SetAutoAck(gSubMenuSelection != 0);
+            break;
+        case MENU_APRS_BCN:
+            APRS_SetBackgroundBeacon(gSubMenuSelection != 0);
             break;
 #endif
 
@@ -1053,6 +1137,12 @@ void MENU_ShowCurrentSetting(void)
         case MENU_SET_CFG:
             gSubMenuSelection = MB_GetActiveBank();
             break;
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+        case MENU_CPY_CFG:   /* the bank after the active one, M after the last */
+            gSubMenuSelection = MB_GetActiveBank() < MB_BANK_COUNT - 1u ?
+                                MB_GetActiveBank() : 0;
+            break;
+#endif
 #endif
 
         case MENU_R_DCS:
@@ -1276,6 +1366,31 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gSetting_F_LOCK;
             break;
 
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+        case MENU_RF_LOG:
+            gSubMenuSelection = RXTX_LOG_IsEnabled();
+            break;
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+        case MENU_APRS:
+            gSubMenuSelection = gAprsAutoListen;
+            break;
+        case MENU_APRS_ACK:
+            gSubMenuSelection = APRS_GetAutoAck();
+            break;
+        case MENU_APRS_BCN:
+            gSubMenuSelection = APRS_GetBackgroundBeacon();
+            break;
+#else
+        case MENU_APRS:
+        case MENU_APRS_ACK:
+        case MENU_APRS_BCN:
+            gSubMenuSelection = (SETTINGS_FetchAprsOptions() &
+                                 MENU_AprsOption(menu_id)) != 0u;
+            break;
+#endif
+
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_200TX:
             gSubMenuSelection = gSetting_200TX;
@@ -1352,11 +1467,9 @@ void MENU_ShowCurrentSetting(void)
                 gSubMenuSelection = gSetting_set_nfm;
                 break;
         #endif
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
             case MENU_SET_KEY:
                 gSubMenuSelection = gEeprom.SET_KEY;
                 break;
-        #endif
         case MENU_TX_LOCK:
             gSubMenuSelection = gTxVfo->TX_LOCK;
             break;
@@ -1383,11 +1496,43 @@ static const char* const char_map[10] = {
     "wxyz9"                         // KEY_9
 };
 
+/* ChName and MyCall share the 10-character text editor. */
+static bool MENU_IsTextMenu(void)
+{
+    const uint8_t m = UI_MENU_GetCurrentMenuId();
+    return m == MENU_MEM_NAME || m == MENU_MY_CALL;
+}
+
 static bool MENU_IsEditingName() {
     return !gCssBackgroundScan
-        && UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME
+        && MENU_IsTextMenu()
         && gIsInSubMenu
         && edit_index >= 0;
+}
+
+/* Load the edit box with the channel name, or the callsign in upper case,
+ * padded with spaces; the copy tells on the way out whether it changed. */
+static void MENU_StartNameEdit(void)
+{
+    edit_is_uppercase = UI_MENU_GetCurrentMenuId() == MENU_MY_CALL;
+    if (edit_is_uppercase)
+        SETTINGS_FetchMyCall(edit);
+    else
+        SETTINGS_FetchChannelName(edit, gSubMenuSelection);
+
+    size_t len = strlen(edit);
+    if (len < 10)
+    {
+        memset(edit + len, ' ', 10 - len);
+        edit[10] = '\0';
+    }
+
+    edit_index = 0;  // 'edit_index' is going to be used as the cursor position
+    edit_last_key = 255;
+    edit_char_index = 0;
+
+    // make a copy so we can test for change when exiting the menu item
+    memcpy(edit_original, edit, sizeof(edit_original));
 }
 
 static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
@@ -1422,8 +1567,8 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         return;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-    {   // currently editing the channel name
+    if (MENU_IsTextMenu() && edit_index >= 0)
+    {   // currently editing the channel name or the callsign
         if (edit_index >= 10)
             return;
 
@@ -1841,6 +1986,12 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
     {
         const int m = UI_MENU_GetCurrentMenuId();
 
+        if (MENU_IsUnavailable(m))
+        {   // N/A: shown with its kept value, not editable
+            gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+            return;
+        }
+
         #ifdef ENABLE_VOICE
             if (m != MENU_SCR)
                 gAnotherVoiceID = MenuList[gMenuIndices[gMenuCursor]].voice_id;
@@ -1867,34 +2018,20 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             edit_index          = -1;
         }
 
+        if (m == MENU_MY_CALL)
+            MENU_StartNameEdit();   // no channel to pick first
+
         return;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME)
+    if (MENU_IsTextMenu())
     {
         if (edit_index < 0)
         {   // enter channel name edit mode
             if (!RADIO_CheckValidChannel(gSubMenuSelection, false, 0))
                 return;
 
-            SETTINGS_FetchChannelName(edit, gSubMenuSelection);
-
-            // pad the channel name out with ' '
-            size_t len = strlen(edit);
-            if (len < 10)
-            {
-                memset(edit + len, ' ', 10 - len);
-                edit[10] = '\0';
-            }
-
-            edit_index = 0;  // 'edit_index' is going to be used as the cursor position
-            edit_last_key = 255;
-            edit_char_index = 0;
-            edit_is_uppercase = false;
-
-            // make a copy so we can test for change when exiting the menu item
-            memcpy(edit_original, edit, sizeof(edit_original));
-
+            MENU_StartNameEdit();
             return;
         }
         else
@@ -1937,8 +2074,12 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             m == MENU_DEL_CH ||
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
             m == MENU_SET_CFG ||
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+            m == MENU_CPY_CFG ||
 #endif
-            m == MENU_MEM_NAME)
+#endif
+            m == MENU_MEM_NAME ||
+            m == MENU_MY_CALL)
         {
             switch (gAskForConfirmation)
             {
@@ -1967,6 +2108,27 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
                         #endif
                     }
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+                    else if (m == MENU_CPY_CFG)
+                    {
+                        /* The copy runs in the menu: the gauge fills under
+                         * "M TO C2", then the menu stays on CpyCfg. */
+                        SETTINGS_SaveSettings();   /* copy the latest values */
+                        const uint8_t err = MB_BankCopy(MB_GetActiveBank(),
+                                                        MB_CopyTarget((uint8_t)gSubMenuSelection),
+                                                        MENU_CpyCfgProgress);
+                        gCpyCfgProgress = 0;
+                        if (err != MB_OK)
+                            UI_MultibootShowConfigError(err);
+
+                        gFlagAcceptSetting    = false;
+                        gIsInSubMenu          = false;
+                        gAskForConfirmation   = 0;
+                        gRequestDisplayScreen = DISPLAY_MENU;
+                        SCANNER_Stop();
+                        return;
+                    }
+#endif
                     else if (m == MENU_SET_CFG)
                     {
                         /* Persist the chosen config bank before applying it. With
@@ -2040,12 +2202,13 @@ static void MENU_Key_STAR(const bool bKeyPressed, const bool bKeyHeld)
 
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-    {   // currently editing the channel name
+    if (MENU_IsTextMenu() && edit_index >= 0)
+    {   // currently editing the channel name or the callsign
 
         if (edit_index < 10)
-        {
-            edit[edit_index] = !bKeyHeld ? '-' : '*';
+        {   // a callsign takes '/' (F4XXX/P), a name '-' or '*'
+            edit[edit_index] = UI_MENU_GetCurrentMenuId() == MENU_MY_CALL ? '/' :
+                               !bKeyHeld ? '-' : '*';
             edit_last_key = 255;
 
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -2129,7 +2292,13 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         Direction = -Direction;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0)
+    // BatCal edits an ADC divisor, so its numeric direction is opposite to
+    // the voltage displayed to the user.
+    if (UI_MENU_GetCurrentMenuId() == MENU_BATCAL && gIsInSubMenu) {
+        Direction = -Direction;
+    }
+
+    if (MENU_IsTextMenu() && gIsInSubMenu && edit_index >= 0)
     {   // change the character
         if (edit_index < 10 && Direction != 0)
         {
@@ -2280,8 +2449,8 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             MENU_Key_STAR(bKeyPressed, bKeyHeld);
             break;
         case KEY_F:
-            if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-            {   // currently editing the channel name
+            if (MENU_IsTextMenu() && edit_index >= 0)
+            {   // currently editing the channel name or the callsign
                 if (!bKeyPressed)
                     break;
 

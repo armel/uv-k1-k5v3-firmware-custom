@@ -31,7 +31,7 @@ blit_full blit_line blit_status get_key delay_ms play_tone led print_normal
 print_inverse display_freq rssi_dbm bk_read bk_write set_agc set_af audio_path
 prepare_tone play_tone_raw tones_off_rx rx_freq cfg_load cfg_save draw_battery
 battery_sample backlight_on backlight_update audio_scope status_line tx_state
-tx_set_params tx_tone tx_mute tx_end tx_carrier tx_freq boot_callsign print_string
+tx_set_params tx_tone tx_mute tx_end tx_carrier tx_freq my_call print_string
 fm_enter fm_exit fm_set_freq fm_lo fm_hi fm_mute fm_valid fm_channels fm_state
 fm_commit nav_dir beam_prepare beam_leave beam_get beam_save beam_send beam_rx
 beam_rx_poll beam_draw ticks_ms rand32 asset_read idivmod uidivmod sys_edition

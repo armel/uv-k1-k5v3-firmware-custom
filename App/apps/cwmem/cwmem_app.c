@@ -22,10 +22,10 @@
  * armed and comes back armed.
  * Keys 1 to 9 send messages with the keyer's receive, TX keying and timing
  * code (shared source, CW_KEYER_MEM): 1 to 6 are fixed, with the callsign
- * and the serial number (NR), 7 to 9 are the user's. The callsign and the
- * custom messages sit in a user block of the assets (cwmem_user.h) that
- * CW Mem Edit writes, key 0; an empty callsign is the boot message's
- * (LINE 1). NR lives in this app's configuration. A touch on the key or
+ * and the serial number (NR), 7 to 9 are the user's. The custom messages
+ * sit in a user block of the assets (cwmem_user.h) that CW Mem Edit writes,
+ * key 0; the callsign is the radio's MyCall, which CW Mem Edit edits too.
+ * NR lives in this app's configuration. A touch on the key or
  * paddle of the sending app, PTT or EXIT hands back to it, with the same
  * offset, so the reply is answered with the usual key.
  */
@@ -57,7 +57,7 @@ static struct {
     handoff_t h;          /* the keyer's settings, handed back on exit */
     memcfg_t c;
     char from[APP_NAME_LEN + 1u];
-    char call[MEMU_CALL_MAX + 2u];
+    char call[APP_MY_CALL_MAX + 1u];
     bool fArm, toEdit, noEdit, handled;
     uint8_t candidate, touchPolls;
     uint32_t candidateAt;
@@ -260,6 +260,9 @@ static void drawMem(void)
         for (uint8_t x = COL_X; x < COL_X + 3u * COL_STEP; x += COL_STEP, i++) {
             char *out = putText(s, (uint16_t)(T_LABEL + i * T_LABEL_STRIDE));
             if (i == 1u) {
+                /* "Set MyCall" fills the capsule: it replaces "2 ". */
+                if (!m.call[0])
+                    out = putText(s, T_NOCALL);
                 for (const char *q = m.call; *q; q++)
                     *out++ = *q;
                 *out = '\0';
@@ -319,13 +322,10 @@ static void showStart(void)
         a->delay_ms(10u);
 }
 
-/* The user block's callsign, else the boot message's (LINE 1). */
+/* The radio's MyCall callsign. */
 static void loadCall(void)
 {
-    A->asset_read(MEMU_CALL, m.call, MEMU_CALL_MAX);
-    m.call[MEMU_CALL_MAX] = '\0';
-    if (!m.call[0] || m.call[0] == ' ')
-        A->boot_callsign(m.call, sizeof(m.call));
+    A->my_call(m.call, sizeof(m.call));
 }
 
 __attribute__((section(".text.entry"), used))

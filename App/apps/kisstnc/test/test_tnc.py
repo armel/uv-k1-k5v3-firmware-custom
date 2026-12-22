@@ -187,7 +187,8 @@ check('TX KISS TXDELAY 30 (300 ms) -> 45 flags', lead == 45, 'lead %d' % lead)
 # ---- key 2: test frame to the host ---------------------------------------------
 def addr7(call, last):
     return bytes(ord(c) << 1 for c in call.ljust(6)[:6]) + bytes([0x60 | last])
-for call, shown in (('N0CAL', 'N0CAL'), ('', 'NOCALL'), ('N0CALLX', 'N0CALL')):
+for call, shown in (('N0CAL', 'N0CAL'), ('', 'NOCALL'), ('N0CALLX', 'NOCALL'),
+                    ('F4WAT/P', 'NOCALL')):
     got, _, _ = run_tnc([2048] * 9600, key2_call=call)
     want = addr7('APZK1', 0) + addr7(shown, 1) + b'\x03\xf0>UV-K1 KISS TNC test'
     check('key 2 test frame, callsign %-8r -> %s' % (call, shown), got == [want],

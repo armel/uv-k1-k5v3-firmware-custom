@@ -18,11 +18,11 @@
 
 #include "app/app.h"
 #include "app/chFrScanner.h"
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-#include "app/rxtx_log.h"
-#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "app/fm.h"
+#endif
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    #include "app/aprs.h"
 #endif
 #include "app/scanner.h"
 #include "bitmaps.h"
@@ -102,34 +102,14 @@ void UI_DisplayStatus()
 
     char str[8] = "";
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    // The filter label reuses the leftmost slot (pixels 2..16) normally
-    // reserved by the config-bank and scan indicators; those two are skipped
-    // on the log screen so the rest of the bar keeps its usual layout.
-    const bool isRxTxLogScreen = gScreenToDisplay == DISPLAY_RXTX_LOG;
-    if (isRxTxLogScreen) {
-        const char *filter = RXTX_LOG_GetFilterName();
-        const uint8_t end = (filter[2] == 0) ? 10 : 14;
-
-        GUI_DisplaySmallestInverse(filter, 2, 0, true, true, end);
-    }
-#endif
-
 #if defined(ENABLE_FEAT_F4HWN_RX_TX_TIMER) && !defined(ENABLE_FEAT_F4HWN_DEBUG)
     bool isTransmit = gCurrentFunction == FUNCTION_TRANSMIT;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    if (!isRxTxLogScreen && gSetting_set_tmr && (isTransmit || FUNCTION_IsRx())) {
-#else
     if (gSetting_set_tmr && (isTransmit || FUNCTION_IsRx())) {
-#endif
         convertTime(line, !isTransmit);
         x += 35u;
     } else {
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    if (!isRxTxLogScreen)
-#endif
     {
 #ifdef ENABLE_NOAA
         // NOAA indicator
@@ -173,11 +153,7 @@ void UI_DisplayStatus()
     else
 #endif
     { // SCAN indicator
-        if ((gScanStateDir != SCAN_OFF || SCANNER_IsScanning())
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-            && !isRxTxLogScreen
-#endif
-        ) {
+        if (gScanStateDir != SCAN_OFF || SCANNER_IsScanning()) {
             if (IS_MR_CHANNEL(gNextMrChannel) && !SCANNER_IsScanning()) { // channel mode
                 uint8_t end = 0;
 
@@ -359,6 +335,28 @@ void UI_DisplayStatus()
     else if (gChargingWithTypeC) {
         src = BITMAP_USB_C;
         size = sizeof(BITMAP_USB_C);
+    }
+    #endif
+    #if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    else {
+        // APRS frames received since APRS RX was last open and still in the
+        // log, last in priority, or "M" for an unread direct message:
+        // a capsule as wide as the F icon (x + 1 to x + 9), the count centred
+        // in the smallest font (3 px a digit, 1 px between: 3 or 7 px).
+        const uint8_t messages = APRS_MessageUnread();
+        const uint8_t unread = APRS_Unread();
+        if (messages || unread) {
+            if (messages)
+                strcpy(str, "M");
+            else
+                sprintf(str, "%u", unread);
+            const uint8_t w = (uint8_t)(4u * strlen(str) - 1u);
+            GUI_DisplaySmallest(str, (uint8_t)(x + 1u + (9u - w) / 2u), 1, true, true);
+            line[x + 1u] ^= 0x3E;
+            for (unsigned int i = x + 2u; i < x + 9u; i++)
+                line[i] ^= 0x7F;
+            line[x + 9u] ^= 0x3E;
+        }
     }
     #endif
 

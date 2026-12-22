@@ -43,6 +43,7 @@
 #endif
 
 #include "app/app.h"
+#include "app/aprs.h"
 #include "app/dtmf.h"
 
 #include "driver/backlight.h"
@@ -132,6 +133,10 @@ void Main(void)
     SETTINGS_InitEEPROM(false);
 #else
     SETTINGS_InitEEPROM();
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    APRS_Init();  // AprsRx setting and APRS log, before an app resumes; the main loop starts RX when AprsRx is on
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -381,6 +386,8 @@ void Main(void)
 
     while (true) {
         APP_Update();
+
+        APRS_BgPoll();   /* background Bell 202 APRS decode (no-op unless armed) */
 
         if (gNextTimeslice) {
 

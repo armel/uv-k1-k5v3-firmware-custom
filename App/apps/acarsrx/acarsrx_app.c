@@ -27,6 +27,11 @@
  *
  * Keys: UP/DOWN scroll and browse history, * normal/compact, F decoded/raw,
  * 1 speaker, 2 clear, EXIT quit.
+ *
+ * The last three messages wait in RAM, read through the firmware's record log
+ * (rec_log, API level 5): they then go on to the app's two log sectors in
+ * the app pool, kept across EXIT and a switch-off, each in the room its text needs: 92 of
+ * 50 characters, 30 of the longest (220).
  */
 
 #include <stdint.h>
@@ -60,8 +65,8 @@
 
 /* ---- ACARS frame ---- */
 #define FRAME_MAX       240u
-#define MESSAGE_MAX     226u       /* 240 - fixed 13-byte ACARS header - ETX */
-#define HISTORY         3u
+#define MESSAGE_MAX     220u       /* ARINC 618: the text of a block, at most */
+#define HISTORY         3u         /* messages in RAM: the record log's queue */
 #define BODY_CHARS      18u
 #define BODY_ROWS       3u
 #define COMPACT_EXTRA   14u
@@ -81,11 +86,17 @@ typedef struct {
     char address[8];
     char label[3];
     char flight[7];
-    char text[MESSAGE_MAX+1u];
     char sublabel[3], mfi[3];
-    uint8_t textLen, appAt, down;
+    uint8_t appAt, down;
     int16_t rssi;
+    uint8_t textLen;   /* the flash log keeps the message up to here and those
+                          characters (LEN_AT); READ zeroes the rest: the NUL */
+    char text[MESSAGE_MAX+1u];
 } message_t;
+_Static_assert(sizeof(message_t)<=APP_LOG_REC_MAX,
+               "a message is one record of the flash log");
+_Static_assert(offsetof(message_t,text)==offsetof(message_t,textLen)+1u,
+               "the text must follow its length");
 
 typedef struct {
     int32_t i, q;
@@ -110,6 +121,8 @@ static struct {
     int8_t prekey;
     uint8_t len, parityErrors, parityAt[2];
     uint8_t count, cur, top, lim;
+    uint8_t total;          /* messages held, RAM and flash: 207 at most (no
+                               text: 40 B a message, 102 a sector, and 3) */
     uint16_t shift, adcMin, adcMax, ppNow, ppShown;
     uint16_t syncs, crcFails, parityFails, corrected, nOk;
     uint8_t crcBytes[2];
@@ -131,6 +144,9 @@ static char *put(char *o,const char *s){ while(*s)*o++=*s++; return o; }
  * plain bl: the service lies past the ldr immediate range of the table. */
 __attribute__((noinline))
 static char *puti(char *o,int32_t v){ return g.A->append_i32(o,v); }
+/* The record log (rec_log, API level 5), through one stub as well. */
+__attribute__((noinline))
+static int32_t lg(uint8_t op,uint32_t arg,void *rec){ return g.A->rec_log(op,arg,rec); }
 
 /* Keep the four waiting diagnostics inside one 32-character tiny row. */
 static char *putStat(char *o,uint16_t v){
@@ -449,22 +465,31 @@ static void draw(void){
     const app_api_t *A=g.A;
     char ui[UI_SIZE] __attribute__((aligned(4)));
     char text[MESSAGE_MAX+64u];
+    /* The message shown, from the record log: those in RAM (its queue, the
+     * newest), then those in flash. The log may have dropped the one shown
+     * (a sector erased): the newest then. */
+    message_t m;
+    unsigned total=(unsigned)lg(APP_LOG_COUNT,0,0);
+    if(g.cur>=total) g.cur=0;
+    g.total=(uint8_t)total;
+    lg(APP_LOG_READ,g.cur,&m);
     A->asset_read(0,ui,UI_SIZE);
     A->display_clear();
     A->status_clear();
     A->print_inverse(ui+T_TITLE,2,0,true,true,(uint8_t)(2u+T_TITLE_CHARS*4u));
     A->draw_battery();
 
-    if(!g.count){
+    if(!total){
         A->print_inverse(ui+T_WAIT,WAIT_CAPS_X,0,true,true,
                          (uint8_t)(WAIT_CAPS_X+T_WAIT_CHARS*4u));
     }else{
-        message_t *m=g.history[g.cur];
-        A->print_bold(m->address,0,67,0);
-        A->print_bold(m->flight,69,g.count>1u?110u:127u,0);
+        /* 7 and 6 bold characters of 7 px, centred in 0-50 and 52-97: the
+         * "207/207" capsule starts at 99. */
+        A->print_bold(m.address,0,50,0);
+        A->print_bold(m.flight,52,97,0);
         A->print_inverse(g.raw?ui+T_RAW:ui+T_DEC,WAIT_CAPS_X,0,true,true,
                          (uint8_t)(WAIT_CAPS_X+3u*4u));
-        uint8_t rows=buildRows(m,text,ui);
+        uint8_t rows=buildRows(&m,text,ui);
         uint8_t visible=(uint8_t)(BODY_ROWS+(g.view?1u:0u));
         g.lim=rows>visible?(uint8_t)(rows-visible):0u;
         drawBody(text);
@@ -472,19 +497,21 @@ static void draw(void){
 
     unsigned tail=g.spk;
     if(g.top||g.cur) tail+=2u;
-    if(g.top<g.lim||g.cur+1u<g.count) tail+=4u;
+    if(g.top<g.lim||g.cur+1u<total) tail+=4u;
     A->asset_read((uint16_t)(BMP_TAIL+tail*TAIL_W),A->status_line+SPK_X,TAIL_W);
-    if(g.count>1u){
-        char *o=text;
-        *o++=(char)('1'+g.cur); *o++='/'; *o++=(char)('0'+g.count); *o='\0';
-        A->print_inverse(text,CAPS_END-12u,0,false,true,CAPS_END);
+    if(total>1u){
+        /* "2/30": the message shown / those held, 1 = newest; a capsule of n
+         * characters starts at CAPS_END - 4n. */
+        char *o=puti(text,g.cur+1); *o++='/'; o=puti(o,(int32_t)total); *o='\0';
+        A->print_inverse(text,(uint8_t)(CAPS_END-4u*(unsigned)(o-text)),0,false,true,CAPS_END);
     }
 
     separator();
     g.A->draw_frequency(A->rx_freq(),0,4);   /* the main screen's big digits, lines 4-5 */
-    if(g.count){
-        message_t *m=g.history[g.cur];
-        char *o=puti(text,m->rssi); o=put(o,ui+T_DBM);
+    /* The modem's counters until a message comes since launch: the flash
+     * may show older ones while the frequency is being tried. */
+    if(g.nOk){
+        char *o=puti(text,m.rssi); o=put(o,ui+T_DBM);
         o=put(o,ui+T_RX); o=puti(o,g.nOk);
         o=put(o,ui+T_FIX); o=puti(o,g.corrected);
         *o='\0';
@@ -504,7 +531,7 @@ static void handleKeys(void){
     unsigned top=(unsigned)(g.top+d);
     if(d&&top<=g.lim){
         if(top!=g.top){ g.top=(uint8_t)top; g.redraw|=REDRAW_ON; }
-    }else if(d&&key!=g.prevKey&&(unsigned)(g.cur+d)<g.count){
+    }else if(d&&key!=g.prevKey&&(unsigned)(g.cur+d)<g.total){
         g.cur=(uint8_t)(g.cur+d);
         g.top=0;
         g.redraw|=REDRAW_ON;
@@ -519,12 +546,18 @@ static void handleKeys(void){
     else if(key==APP_KEY_2){
         g.count=g.cur=g.top=g.lim=0;
         g.syncs=g.crcFails=g.parityFails=g.corrected=g.nOk=0;
+        lg(APP_LOG_CLEAR,0,0);   /* the messages in flash too: two erases, 0.1 s (0.6 s at worst) */
     }
     g.A->cfg_save(&g.spk,2);     /* staged after each key: kept across a switch-off */
 }
 
-static void house(void){
+/* idle: the modem is waiting for a pre-key. The messages in RAM then go to
+ * the record log (to the app's log sectors): about 2 ms a message,
+ * 35-300 ms more when a sector must be erased first (once in 15 to 100
+ * messages), never inside a block. */
+static void house(bool idle){
     const app_api_t *A=g.A;
+    if(idle) lg(APP_LOG_FLUSH,0,0);
     uint16_t pp=(uint16_t)(g.adcMax-g.adcMin);
     if(pp>g.ppNow) g.ppNow=pp;
     g.adcMin=0xFFFFu;
@@ -584,7 +617,7 @@ static void listen(void){
         if(audio!=g.audioOn){ g.A->audio_path(audio); g.audioOn=audio; }
         if(busy&&++g.busyFor<BUSY_MAX) continue;
         g.busyFor=0;
-        house();
+        house(!modem);
         next=clk();
     }
 }
@@ -611,6 +644,10 @@ void app_main(const app_api_t *api){
     api->cfg_load(&g.spk,2);
     g.spk=(uint8_t)(g.spk==1u);
     if(g.view!=VIEW_COMPACT) g.view=0;
+    /* The record log, the messages in RAM as its queue: it keeps them in the
+     * app's log sectors as well (without them, NO_AREA: RAM only). */
+    const app_log_queue_t q={(void *const *)history,&g.count};
+    lg(APP_LOG_OPEN,sizeof(message_t)|APP_LOG_LEN_AT(offsetof(message_t,textLen)),(void *)&q);
     api->set_af(APP_AF_AM);
     api->delay_ms(50);
     api->backlight_on();
@@ -619,4 +656,5 @@ void app_main(const app_api_t *api){
     api->af_capture_close();
     api->set_af(APP_AF_MUTE);
     api->audio_path(false);
+    lg(APP_LOG_FLUSH,0,0);   /* the messages still in RAM, to the flash */
 }

@@ -37,6 +37,9 @@ extern uint16_t VCP_ReadIndex;   /* the command parser's VCP_RxBuf read index */
 #endif
 void UART_HandleCommand(uint32_t Port);
 void UART_ServiceCommands(void);
+#if defined(ENABLE_UART) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void UART_DiscardInput(void);
+#endif
 #ifdef ENABLE_AIRCOPY_UART
 void UART_SendAircopy(const uint16_t *data, uint8_t words);
 #endif

@@ -26,12 +26,18 @@ extern uint8_t UART_DMA_Buffer[256];
 void UART_Init(void);
 void UART_Send(const void *pBuffer, uint32_t Size);
 void UART_LogSend(const void *pBuffer, uint32_t Size);
-#ifdef ENABLE_AIRCOPY_UART
+#if defined(ENABLE_AIRCOPY_UART) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 bool UART_SetBaudRate(uint32_t BaudRate);
+#endif
+
+#if defined(ENABLE_UART) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+uint8_t UART_RxWriteIndex(void);
+bool UART_SendChecked(const void *pBuffer, uint16_t Size);
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     bool UART_IsCableConnected(void);
+    void UART_K5ViewerDiscardInput(void);
 #endif
 
 #endif

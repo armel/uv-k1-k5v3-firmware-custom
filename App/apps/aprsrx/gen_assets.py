@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-# APRS RX read-only assets: the screen texts and the correlator tables.
+# APRS RX read-only assets: the screen texts, the Mic-E tables and the symbols.
+# (Since v2.0 the demodulator is the firmware's, app/aprs.c, with its tables.)
 #
 # The UI texts come first, each padded to a multiple of 4 bytes: draw() reads
 # them in one asset_read into a word-aligned stack block, so every text costs a
 # 2-byte sp-relative add instead of a literal-pool load and a pool word.
 # The Mic-E message names are a fixed-stride table read straight into the row.
-# The tables are 127 * cos(2 pi f n / 9600): one period of 1200 Hz (8 samples)
-# and of 2200 Hz (48 samples = 11 cycles). The sine is the same table read 3/4
-# of a period ahead (+6 and +12), as in test/model_rx.py.
 #
 #   ./gen_assets.py aprsrx_assets.bin aprsrx_assets.h
-import math, os, sys
+import os, sys
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from app_assets import Assets
 from aprs_symbols_20 import BITMAPS, BYTES_PER_ICON, CODES, WIDTH
 
-FS = 9600
 TITLE = "APRS RX"                           # the version is in the .app header
 WAIT_CAPS = "WAIT"                          # status-bar capsule until a frame
 
@@ -33,20 +30,16 @@ UI = [
 MIC_MSG = ["Emergency", "Priority", "Special", "Committed",
            "Returning", "In Service", "En Route", "Off Duty"]
 
-def cos_table(f):
-    per = FS // math.gcd(FS, f)
-    return [int(round(127 * math.cos(2 * math.pi * f * n / FS))) for n in range(per)]
-
 def mic_code(c):
     """Digit in bits 0-3 (15 without one: K, L, Z or junk, shown '?' and no
-    GeoNav target), message/position bit in bit 4, custom flag in bit 5."""
+    GeoNav target), message/position bit in bit 4, custom flag in bit 7."""
     digit = 15
     for base in (ord('0'), ord('A'), ord('P')):
         if base <= c < base + 10:
             digit = c - base
     custom = ord('A') <= c <= ord('K')
     bit = c >= ord('P') or custom
-    return digit | (int(bit) << 4) | (int(custom) << 5)
+    return digit | (int(bit) << 4) | (int(custom) << 7)
 
 a = Assets("APRSRX")
 ui_size = 0
@@ -87,10 +80,5 @@ a.raw("SYM_BITMAPS", BITMAPS)
 a.const("SYM_COUNT", len(CODES))
 a.const("SYM_W", WIDTH)
 a.const("SYM_BYTES", BYTES_PER_ICON)
-# dem_t prefix: dc, eight filter/correlator words, pm/ps, r/ks, ring.
-# Append the existing cosine tables so one read initializes the entire front end.
-a.u32("DEMOD_INIT", [2048 << 4] + [0] * 8 + [64, 64] + [0] * 18)
-a.i8("COS1200", cos_table(1200))            # 8 entries
-a.i8("COS2200", cos_table(2200))            # 48 entries
 if __name__ == "__main__":
     a.main()
