@@ -51,12 +51,12 @@ that opened the application is ignored.
 | `V/M` (long `SIDE2`) | Open APRS DIGI from RX, TX or MSG |
 | `EXIT` from the APRS Edit index | Return to the screen that opened the editor |
 | `V/M` (long `SIDE2`) or `EXIT` from APRS DIGI | Stop the digipeater and return to the screen that opened it |
-| `EXIT` from RX, TX or MSG | Close APRS completely |
+| `EXIT` from RX, TX or the MSG index | Close APRS completely |
 | `PTT` | No APRS action; PTT never starts a transmission |
 
-`A/B`, `BAND` and `V/M` are disabled inside APRS Edit; `A/B` and `BAND` inside
-APRS DIGI. While editing a field, first confirm or cancel it to return to the
-index.
+`A/B`, `BAND` and `V/M` are disabled inside APRS Edit and inside a field of
+APRS MSG; `A/B` and `BAND` inside APRS DIGI. While editing a field, first
+confirm or cancel it to return to the index.
 
 ## APRS RX
 
@@ -122,52 +122,78 @@ and silent transmissions.
 
 ## APRS MSG
 
-APRS MSG composes a message addressed to an APRS callsign. The destination
-accepts up to nine characters in `CALL` or `CALL-SSID` form. The message body
-accepts 67 characters. Input always occurs at the end of the field; `F` erases
-the last character.
+APRS MSG composes a message addressed to an APRS callsign. It is laid out and
+driven as APRS Edit: an index of three entries, `To`, `Text` and `Send`, with
+the selected one shown on the right. The destination accepts up to nine
+characters in `CALL` or `CALL-SSID` form, the message body 67 characters.
+
+### Index
 
 | Key | Function |
 |---|---|
-| `UP` (`LEFT` on the UV-K10 Pro) | Select the destination |
-| `DOWN` (`RIGHT` on the UV-K10 Pro) | Select the message body |
-| `0`…`9` | Multi-tap or numeric input, depending on the current mode |
-| `*` on the destination | Toggle between `ABC` and `123` |
-| `*` on the message body | Cycle through `ABC`, `abc` and `123` |
-| `F` | Erase the last character in the current field |
-| `M (MENU)` | Send the message |
+| `UP` / `DOWN` | Select an entry; hold to repeat |
+| `M (MENU)` on `To` or `Text` | Open the field |
+| `M (MENU)` on `Send` | Send the message |
 | `A/B` (`SIDE1`) | Return to APRS RX to browse complete frames |
 | `BAND` (short `SIDE2`) | Edit the profile in APRS Edit |
 | `V/M` (long `SIDE2`) | Open APRS DIGI |
 | `EXIT` | Close APRS |
 
-The bottom capsule reminds the other field's key: `DOWN TEXT` on the
-destination and `UP TO` on the message body, `RIGHT TEXT` and `LEFT TO` on the
-UV-K10 Pro.
+`Send` shows the destination, the transmit frequency and, in the bottom
+capsules, the message identifier (`ID 07`) and the attempts made (`TRY 2/3`),
+or `Set To` / `Set Text` when one is missing.
+
+### Editing a field
+
+| Key | Function |
+|---|---|
+| `M (MENU)` | Confirm the field, then return to the index |
+| `EXIT` | Discard the changes to the field, then return to the index |
+| `UP` / `DOWN` (`LEFT` / `RIGHT` on the UV-K10 Pro) | Move the cursor, wrapping at both ends; hold to repeat. `LEFT` goes back and `RIGHT` forward; on the UV-K1 the direction follows `SetNav` |
+| `0`…`9` | Multi-tap or numeric input, depending on the current mode; hold for the digit |
+| `*` in `To` | Toggle between `ABC` and `123` |
+| `*` in `Text` | Cycle through `ABC`, `abc` and `123` |
+| `F` | Erase the character before the cursor |
+
+A character is inserted at the cursor, which stays on a multi-tap character
+until it settles. As in `Call` and `Comm.` of APRS Edit, the character under the
+cursor is in bold; a space or the end of the text shows an underline. The bottom
+capsules show the length and the input mode.
 
 The multi-tap keypad uses these groups:
 
 | Key | Characters |
 |---|---|
-| `0` | space |
+| `0` | space `(` `)` `/` `:` |
 | `1` | `.` `,` `?` `!` `-` |
 | `2`…`6` | `ABC`, `DEF`, `GHI`, `JKL`, `MNO` |
 | `7`…`9` | `PQRS`, `TUV`, `WXYZ` |
 
 The destination must contain uppercase letters, digits and at most one dash,
-which cannot be the first or last character. Use `123` mode to enter a literal
-digit.
+which cannot be the first or last character. On the destination, `1` types the
+dash directly and `0` does nothing in `ABC` mode. A wrong destination cannot
+be confirmed (`Invalid value`).
+
+While a key is down or a character is settling, the keypad takes priority over
+the receiver: a frame arriving at that moment may be lost.
 
 Each message receives a two-digit identifier from `01` to `99`. It is sent up
 to three times with the same identifier, 30 seconds apart, stopping as soon as
 a matching `ackNN` arrives. After the third transmission, another 30 seconds
-without an acknowledgement changes `WAIT ACK` to `NO ACK`. Editing the draft
-or leaving Messages cancels the pending retries and advances the identifier.
-An `ackNN` frame addressed to our callsign and matching the latest identifier
-changes the capsule to `ACK`. Other possible states are `BAD DEST`, `EMPTY`,
-`Set MyCall` when the radio's `MyCall` is empty or not a valid AX.25 source
-callsign (1-6 letters or digits, no `/`), and `NOT SENT` for an emission failure. The draft contents survive
-screen changes but are not retained after the application closes.
+without an acknowledgement changes `WAIT ACK` to `NO ACK`. Opening a field,
+sending again or leaving Messages cancels the pending retries and advances the
+identifier; browsing the index does not. An `ackNN` frame addressed to our
+callsign and matching the latest identifier changes the state to `ACK`.
+
+The state shows in a capsule in the status bar: `TRANSMIT`, `WAIT ACK`, `ACK`,
+`NO ACK`, `Set MyCall` when the radio's `MyCall` is empty or not a valid AX.25
+source callsign (1-6 letters or digits, no `/`), or `NOT SENT` for an emission
+failure.
+
+The destination, the text and the identifier are kept in the application's own
+record log: they survive `EXIT` and a switch-off, but not an update of the
+application. They are saved when a field is confirmed and when a message is
+first sent, so that the next launch does not reuse its identifier.
 
 ## APRS DIGI
 
@@ -300,6 +326,10 @@ into the framebuffer. Small icons and fixed AX.25 addresses remain in the
 assets so they do not consume paged code space. The generic overlay frame is
 an APRS asset; its character uses the firmware's existing asset-backed 3×5
 print service.
+
+The message draft is one 80-byte record of the application's record log
+(`rec_log`), which takes a 4 KiB sector of its own in the app pool: 46 saves
+fit before it is erased.
 
 The persistent profile occupies 110 bytes and the TX settings another five
 bytes; the callsign is not in it (`MyCall`). GeoNav can read the profile through the normal configuration proxy

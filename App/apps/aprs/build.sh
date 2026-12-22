@@ -7,7 +7,7 @@ APP_NAME="APRS"
 APP_VER="0.4"
 APP_API_MIN=5
 APP_VMA=${APP_VMA:-0x20000280}
-LEAF_WIN_SIZE=0xAD4   # the largest leaf (RX, 0xAA4) plus margin; the root gets the rest
+LEAF_WIN_SIZE=0xAD4   # the largest leaf plus margin; the root gets the rest
 NLEAF=7
 LEAF_NAMES="rx msg tx transport edit edit-render digi" # compile-app.sh report order
 OUT="${APP_NAME// /}"
@@ -52,9 +52,13 @@ step 5 pack
 python3 ../pack_app.py "${APP}.bin" "${OUT}.app" --name "$APP_NAME" --ver "$APP_VER" \
     --api-min "$APP_API_MIN" --vma "$APP_VMA" --win-size "$LEAF_WIN_SIZE" \
     --assets "${APP}_assets.bin" --shortcut aprs --silent-service --require cfgproxy \
+    --log-sectors 1 \
     "${leaves[@]}" >/dev/null
 trap - ERR
 
+# --log-sectors 1: the record log (the APRS MSG draft) takes a sector of its
+# own, past the code. Its ring erase, once in 46 saves, may lose the draft if
+# the radio is switched off meanwhile: not worth a second sector.
 # Its size class, root and largest leaf (app_report.sh).
 . ../app_report.sh
 app_report "$APP_NAME" "${OUT}.app" "${APP}.bin"

@@ -91,6 +91,9 @@ typedef struct RX_STATE_ALIAS {
     uint16_t cur, count;               /* frame shown (0 = newest), frames in the log */
     uint16_t vrow;                     /* y of the next body row before scrolling */
     uint16_t top, lim;                 /* pixel scroll of the body, its limit     */
+#ifdef APRS_BIG_APP
+    uint8_t  busyFor;                  /* in the padding, within the ldrb range   */
+#endif
     const app_api_t *A;
     char *text;                        /* formatting buffer (app_main's stack)    */
     app_aprs_frame_t *frame;           /* the frame shown, on app_main's stack    */
@@ -98,7 +101,6 @@ typedef struct RX_STATE_ALIAS {
     int32_t  rx;                       /* frames logged since power-on, at the last poll */
 #ifdef APRS_BIG_APP
     uint32_t slot;
-    uint8_t busyFor;
 #endif
 } rx_state_t;
 #ifdef APRS_BIG_APP
@@ -165,22 +167,25 @@ static void tiny(uint8_t y,char *end){ *end='\0'; g.A->print_tiny(str,0,y,false,
  * overlay (table 0-9 or A-Z) without one then shows the alternate-table symbol
  * it is drawn over. The RX leaf adds its framed 3x5 qualifier in the corner;
  * exact pairs keep their dedicated bitmap without a badge. */
-static void drawSymbol(void){
-    const app_api_t *A=g.A;
 #ifdef APRS_BIG_APP
+/* s: the texts block of draw(), done with, takes the table of the pairs. */
+_Static_assert(SYM_COUNT*2u<=UI_SIZE,"the symbol pairs outgrew the texts block");
+static void drawSymbol(char *s){
     uint8_t t=g.symTable;
-    uint8_t index, pair[2];
+    g.A->asset_read(SYM_CODES,s,SYM_COUNT*2u);
     for(;;){
-        for(index=0;index<SYM_COUNT;index++){
-            A->asset_read((uint16_t)(SYM_CODES+(uint16_t)index*2u),pair,2u);
-            if(pair[0]==t && pair[1]==g.symCode) break;
-        }
-        if(index<SYM_COUNT) break;
+        for(unsigned i=0;i<SYM_COUNT;i++)
+            if((uint8_t)s[i*2u]==t && (uint8_t)s[i*2u+1u]==g.symCode){
+                aprs_draw_symbol((uint8_t)i,t!=g.symTable?g.symTable:0);
+                return;
+            }
         if(t<'0' || t=='\\') return;
         t='\\';
     }
-    aprs_draw_symbol(index,t!=g.symTable?g.symTable:0);
+}
 #else
+static void drawSymbol(void){
+    const app_api_t *A=g.A;
     uint8_t hit[3];
     uint8_t t=g.symTable;
     for(;;){
@@ -193,16 +198,20 @@ static void drawSymbol(void){
     uint16_t off=(uint16_t)(SYM_BITMAPS+(uint16_t)(hit[0]-1u)*SYM_BYTES);
     for(uint8_t page=0;page<3u;page++)
         A->asset_read((uint16_t)(off+page*SYM_W),A->fb[4u+page]+SYM_X,SYM_W);
-#endif
 }
+#endif
 
-/* ---- the frame shown, g.cur, from the firmware's APRS log ---- */
-static void load(void){
+/* ---- show the frame cur of the firmware's APRS log, from its first row ---- */
+static void load(unsigned cur){
     int32_t (*const ctl)(uint8_t,uint32_t,void *)=g.A->aprs_ctl;
     g.count=(uint16_t)ctl(APP_APRS_COUNT,0,NULL);
-    if(g.cur>=g.count) g.cur=0;
-    ctl(APP_APRS_READ,g.cur,g.frame);   /* len 0 past the oldest (an empty log) */
-    g.target->flags=0;                  /* never hand off the frame drawn before */
+    if(cur>=g.count) cur=0;
+    g.cur=(uint16_t)cur;
+    g.top=0;
+    ctl(APP_APRS_READ,cur,g.frame);     /* len 0 past the oldest (an empty log) */
+    /* Never hand off the frame drawn before. Each draw() of a frame then fills
+     * the same fields with the same values: it need not clear them again. */
+    memset(g.target,0,sizeof *g.target);
 }
 
 /* ---- AX.25 address field -> "F4HWN-7" ---- */
@@ -258,10 +267,9 @@ static char *brk(char *o){
     return emit(o);
 }
 
-/* Info bytes f[i..end) after the text already at str..o, on as many rows as
- * they take. */
-static void textRows(char *o,const uint8_t *f,unsigned i,unsigned end){
-    const uint8_t *p=f+i, *last=f+end;
+/* Info bytes p..last (excluded) after the text already at str..o, on as many
+ * rows as they take. */
+static void textRows(char *o,const uint8_t *p,const uint8_t *last){
     do{
         for(; o<str+ROW_CHARS+g.cw && p<last; p++) *o++=safe(*p);
         o=emit(o);
@@ -283,7 +291,7 @@ static bool micType(uint8_t t){ return t=='`'||t=='\''||t==0x1Cu||t==0x1Du; }
  * one renderer and one parser. A missing digit (ambiguity: a space, or '?' from
  * Mic-E), a bad hemisphere letter, a position out of range (90 and 180 only
  * exact) or 0/0, what a tracker without a fix sends, gives no target, as in the
- * sonde apps. draw() cleared the target before. ---- */
+ * sonde apps. load() cleared the target before. ---- */
 _Static_assert(offsetof(geonav_handoff_t,lon_cas)==offsetof(geonav_handoff_t,lat_cas)+4u,
                "posRows() stores the latitude, then the longitude");
 /* One half at r: the latitude "DDMM.hh" + N/S (h = 0) or the longitude
@@ -328,13 +336,19 @@ static char *posRows(const uint8_t *q){
     return o;
 }
 
-/* Keep decoder temporaries out of the history renderer's register allocation. */
+/* f: the frame, its destination first; n..last (excluded): the info field, 9
+ * bytes at least. Keep decoder temporaries out of the history renderer's
+ * register allocation. */
 __attribute__((noinline))
-static void drawMicE(const uint8_t *f,unsigned i,unsigned end,const char *s){
-    uint8_t c[6];
+static void drawMicE(const uint8_t *f,const uint8_t *n,const uint8_t *last,const char *s){
+    uint8_t c[6], v[6];
     /* The asset lookup packs digit (15 for no digit: K, L, Z or junk),
-     * position/message bit and custom flag. */
-    for(unsigned k=0;k<6u;k++) c[k]=(uint8_t)s[T_MIC+(f[k]>>1)];
+     * position/message bit (bit 4) and custom flag (bit 7). v: the longitude,
+     * speed and course bytes, without their offset. */
+    for(unsigned k=0;k<6u;k++){
+        c[k]=(uint8_t)s[T_MIC+(f[k]>>1)];
+        v[k]=(uint8_t)(n[k+1u]-28u);
+    }
 
     /* The position as uncompressed text for posRows(): "4850.89N" then
      * "00216.25E" after the unread symbol table byte, junk fields as junk */
@@ -346,53 +360,51 @@ static void drawMicE(const uint8_t *f,unsigned i,unsigned end,const char *s){
     }
     *o=(c[3]&16u)?'N':'S';
     o+=2;                                   /* past q[8] */
-    uint32_t deg=(uint8_t)(f[i+1]-28u);
+    uint32_t deg=v[0];
     if(c[4]&16u) deg+=100u;
-    if(deg>=180u && deg<=189u) deg-=80u;
-    else if(deg>=190u && deg<=199u) deg-=190u;
-    uint32_t mn=(uint8_t)(f[i+2]-28u);
+    if(deg-180u<20u) deg-=deg<190u?80u:190u;    /* 180-189, then 190-199 */
+    uint32_t mn=v[1];
     if(mn>=60u) mn-=60u;
-    o=put3(o,deg); o=put2(o,mn); *o++='.'; o=put2(o,(uint8_t)(f[i+3]-28u));
+    o=put3(o,deg); o=put2(o,mn); *o++='.'; o=put2(o,v[2]);
     *o=(c[5]&16u)?'W':'E';
     emit(posRows(q));
 
     /* "12km/h 245 [/" / "En Route" (brk): speed in knots x 1.8525 (1897/1024) */
-    uint32_t dc=(uint8_t)(f[i+5]-28u);
-    uint32_t sp=(uint32_t)(uint8_t)(f[i+4]-28u)*10u+sub(&dc,10u);
-    uint32_t crs=dc*100u+(uint8_t)(f[i+6]-28u);
+    uint32_t dc=v[4];
+    uint32_t sp=v[3]*10u; sp+=sub(&dc,10u);
+    uint32_t crs=dc*100u+v[5];
     if(sp>=800u) sp-=800u;
     if(crs>=400u) crs-=400u;
     o=puti(str,(int32_t)((sp*1897u)>>10)); o=put(o,s+T_KMH);
     o=puti(o,(int32_t)crs); *o++=' ';
-    *o++=safe(f[i+7]); *o++=safe(f[i+8]);
-    g.symTable=f[i+8]; g.symCode=f[i+7];
+    *o++=safe(n[7]); *o++=safe(n[8]);
+    g.symTable=n[8]; g.symCode=n[7];
     o=brk(o);
-    unsigned idx=0;
-    unsigned custom=0;
-    for(unsigned k=0;k<3u;k++){
-        idx=(idx<<1)|((c[k]>>4)&1u);
-        custom|=c[k]&32u;
-    }
-    if(custom && idx){ o=put(o,s+T_CUSTOM); *o++=(char)('0'+7u-idx); }
+    /* c >> 4 is 0, 1 or, custom, 9: three of them, one bit apart, leave the
+     * message in bits 0-2 and the custom flags in bits 3-5. */
+    unsigned bits=0;
+    for(unsigned k=0;k<3u;k++) bits=(bits<<1)|(unsigned)(c[k]>>4);
+    unsigned idx=bits&7u;
+    if(bits>7u && idx){ o=put(o,s+T_CUSTOM); *o++=(char)('0'+7u-idx); }
     else o=put(o,s+T_MSG+idx*T_MSG_STRIDE);
     emit(o);
 
     /* comment: trailing CR/LF, the device markers (Yaesu/other: '`' or '\'' +
      * text + 2 chars; Kenwood: '>' or ']' + text [+ '=' or '^']) and a leading
      * "xxx}" altitude (base 91, metres + 10000) */
-    unsigned j=i+9u;                          /* the caller guarantees j <= end */
-    while(end>j && (f[end-1]=='\r'||f[end-1]=='\n')) end--;
-    if(j<end){
-        uint8_t m=f[j];
-        if(m=='`'||m=='\''){ j++; if(end-j>=2) end-=2u; }
-        else if(m=='>'||m==']'){ j++; if(end>j && (f[end-1]=='='||f[end-1]=='^')) end--; }
+    const uint8_t *p=n+9;                     /* the caller guarantees p <= last */
+    while(last>p && (last[-1]=='\r'||last[-1]=='\n')) last--;
+    if(p<last){
+        uint8_t m=*p;
+        if(m=='`'||m=='\''){ p++; if(last-p>=2) last-=2; }
+        else if(m=='>'||m==']'){ p++; if(last>p && (last[-1]=='='||last[-1]=='^')) last--; }
     }
     o=str;
-    if(end-j>=4 && f[j+3]=='}'){
+    if(last-p>=4 && p[3]=='}'){
         int32_t alt=0;
         bool ok=(g.target->flags&GEONAV_HAS_POS)!=0;
         for(unsigned k=0;k<3u;k++){
-            int32_t d=(int32_t)f[j++]-33;     /* a base-91 digit: '!' to '{' */
+            int32_t d=(int32_t)*p++-33;       /* a base-91 digit: '!' to '{' */
             if((uint32_t)d>90u) ok=false;
             alt=alt*91+d;
         }
@@ -402,9 +414,9 @@ static void drawMicE(const uint8_t *f,unsigned i,unsigned end,const char *s){
             g.target->flags|=GEONAV_HAS_ALT;
         }
         o=puti(o,alt); *o++='m'; *o++=' ';
-        j++;                                  /* the '}' */
+        p++;                                  /* the '}' */
     }
-    textRows(o,f,j,end);
+    textRows(o,p,last);
 }
 
 /* ---- uncompressed position ('!' '=' or, after a 7-character timestamp, '/'
@@ -413,22 +425,20 @@ static void drawMicE(const uint8_t *f,unsigned i,unsigned end,const char *s){
  * positions included), which is then shown as raw text. The position takes
  * two rows in the scroll view, "49 21.07N" / "001 50.50E", one when compact. ---- */
 __attribute__((noinline))
-static bool drawPos(const uint8_t *f,unsigned i,unsigned end){
-    uint8_t t=f[i];
-    unsigned p=i+1u;                         /* native-width offset; bounds checked below */
-    if(t=='/'||t=='@') p+=7u;
+static bool drawPos(const uint8_t *n,const uint8_t *last){
+    uint8_t t=*n++;                          /* n..last: the info field */
+    const uint8_t *q=n;                       /* DDMM.hhN T DDDMM.hhE C */
+    if(t=='/'||t=='@') q+=7;                  /* after a timestamp */
     else if(t!='!'&&t!='=') return false;
-    if(end<p+19u || f[p+4]!='.' || f[p+14]!='.') return false;
-    const uint8_t *q=f+p;                     /* DDMM.hhN T DDDMM.hhE C */
+    if(last-q<19 || q[4]!='.' || q[14]!='.') return false;
     char *o=emit(posRows(q));
-    if(p>i+1u){
-        /* A timestamp always occupies the seven bytes after the data type. */
-        for(unsigned k=0;k<7u;k++) *o++=safe(f[i+1u+k]);
+    if(n<q){
+        do *o++=safe(*n++); while(n<q);
         *o++=' ';
     }
     *o++=safe(q[8]); *o++=safe(q[18]); *o++=' ';
     g.symTable=q[8]; g.symCode=q[18];
-    textRows(o,f,p+19u,end);
+    textRows(o,q+19,last);
     return true;
 }
 
@@ -454,30 +464,29 @@ static void draw(void){
 #endif
     g.vrow=8;                            /* the body starts under the source */
     g.symTable=0;
-    memset(g.target,0,sizeof *g.target);
 
     if(!frame->len)                      /* no frame yet: a capsule, as APRS TX's TRANSMIT */
         A->print_inverse(s+T_WAIT,WAIT_CAPS_X,0,true,true,(uint8_t)(WAIT_CAPS_X+T_WAIT_CHARS*4u));
     else {
         const uint8_t *f=frame->buf;
-        unsigned end=frame->len-2u;            /* the FCS is not shown */
+        const uint8_t *last=f+frame->len-2;    /* the FCS is not shown */
 
         /* ">DEST,DIGI*,..." while it fits 2 rows, then the rest of the
          * address field is skipped up to its end bit */
         o=str; *o++='>'; o=putCall(o,f);
-        unsigned e=13;                        /* the firmware's isUI() checked the end marker and
+        const uint8_t *n=f+13;                /* the firmware's isUI() checked the end marker and
                                                  bounds before logging the frame */
-        while(!(f[e]&1u)){
-            e+=7;
-            if(o<=str+20){ *o++=','; o=putCall(o,f+e-6); if(f[e]&0x80u) *o++='*'; }
+        while(!(*n&1u)){
+            n+=7;
+            if(o<=str+20){ *o++=','; o=putCall(o,n-6); if(*n&0x80u) *o++='*'; }
         }
         emit(o);
 
         /* info field (after control and PID): Mic-E and uncompressed positions
          * decoded, anything else as text */
-        unsigned i=e+3u;
-        if(end>=i+9u && micType(f[i])) drawMicE(f,i,end,s);
-        else if(i<end && !drawPos(f,i,end)) textRows(str,f,i,end);
+        n+=3;
+        if(last-n>=9 && micType(*n)) drawMicE(f,n,last,s);
+        else if(n<last && !drawPos(n,last)) textRows(str,n,last);
 
         /* the source, fixed on line 0 over the body rows scrolled there */
         memset(b,0,128);
@@ -499,10 +508,9 @@ static void draw(void){
      * below: UP / DOWN has something to show. */
 #ifdef APRS_BIG_APP
     if(g.spk) A->asset_read(RX_ICONS,A->status_line+SPK_X,10u);
-    uint8_t mark=(g.top||g.cur)?1u:0u;
-    if(g.top<lim || g.cur+1u<g.count) mark=(uint8_t)(mark+2u);
-    if(mark) A->asset_read((uint16_t)(RX_ICONS+10u+(mark-1u)*5u),
-                           A->status_line+72u,5u);
+    unsigned mark=(g.top||g.cur)?1u:0u;      /* none, up, down, both */
+    if(g.top<lim || g.cur+1u<g.count) mark+=2u;
+    A->asset_read((uint16_t)(RX_ICONS+10u+mark*5u),A->status_line+72u,5u);
 #else
     unsigned t=g.spk;
     if(g.top || g.cur) t+=2u;
@@ -513,22 +521,27 @@ static void draw(void){
     /* dotted separator above the frequency: y = 31, bit 7 of line 3, over
      * whatever the shift brought there (the big digits start at y = 33: one
      * blank px between) */
-    for(unsigned x=0;x<128u;x+=2u){
-        b[384u+x]|=0x80u;
-        b[385u+x]&=0x7Fu;
-    }
+    b+=384;
+    for(unsigned x=0;x<128u;x++) b[x]=(uint8_t)((b[x]&0x7Fu)|(~x<<7));
     g.A->draw_frequency(A->rx_freq(),0,4);   /* the main screen's big digits, lines 4-5 */
+#ifndef APRS_BIG_APP
     drawSymbol();
+#endif
 
     /* bottom line: "-89dBm", RSSI of the frame shown (none captured yet: blank) */
     o=str;
     if(frame->len){ o=puti(o,frame->rssi); o=put(o,s+T_DBM); }
     tiny(49,o);
+#ifdef APRS_BIG_APP
+    drawSymbol(s);                           /* last: it takes over s, then str */
+#endif
 }
 
 /* ---- input ---- */
 static void handleKey(uint8_t key){
     const app_api_t *A=g.A;
+    const uint8_t prev=g.prevKey;
+    g.prevKey=key;
     /* UP/DOWN, held: scroll the body 1 px per slot (20 px/s) while rows overflow.
      * Pressed again once at an end: the newer (UP) or older (DOWN) frame, from its
      * first row; holding the key never leaves the frame. Raw KEY_UP is UP on
@@ -537,19 +550,14 @@ static void handleKey(uint8_t key){
     unsigned top=(unsigned)(g.top+d);     /* wraps past the first row */
     if(top<=g.lim){
         if(top!=g.top){ g.top=(uint16_t)top; g.redraw|=REDRAW_ON; }
-    } else if(key!=g.prevKey && (unsigned)(g.cur+d)<g.count){
-        g.cur=(uint16_t)(g.cur+d);        /* the new key redraws below */
-        g.top=0;
-        load();
-    }
-    if(key==APP_KEY_INVALID||key==g.prevKey){ g.prevKey=key; return; }
-    g.prevKey=key;
+    } else if(key!=prev && (unsigned)(g.cur+d)<g.count)
+        load((unsigned)(g.cur+d));        /* the new key redraws below */
+    if(key==APP_KEY_INVALID||key==prev) return;
     g.redraw|=REDRAW_ON;
     if(key==APP_KEY_EXIT) g.running=false;
     else if(key==APP_KEY_2){                 /* g.lim: 0 at the redraw that follows */
         A->aprs_ctl(APP_APRS_CLEAR,0,NULL);   /* the log, in flash: two sector erases */
-        g.cur=0; g.top=0;
-        load();
+        load(0);
     }
     else if(key==APP_KEY_1) g.spk^=1u;   /* speaker: listen() gates it at the next slot */
     else if(key==APP_KEY_STAR){ g.cw^=CW_COMPACT; g.top=0; }   /* the view */
@@ -587,7 +595,7 @@ static void listen(void){
     uint32_t slot=A->ticks_ms();
     uint8_t busyFor=0;
     g.rx=ctl(APP_APRS_POLL,0,NULL);   /* starts RX, the loader stopped it */
-    load();
+    load(0);
     g.redraw=REDRAW_ON;
     while(g.running){
         /* A frame logged since the previous poll: shown at once, from its
@@ -596,9 +604,7 @@ static void listen(void){
         int32_t rx=ctl(APP_APRS_POLL,0,NULL);
         if(rx!=g.rx){
             g.rx=rx;
-            g.cur=0;
-            g.top=0;
-            load();
+            load(0);
             g.redraw|=REDRAW_FRAME;
         }
         if(A->ticks_ms()-slot<SLOT_MS) continue;
@@ -662,14 +668,14 @@ static void rx_enter(uint8_t held_key,bool resume){
     g.running=true;
     g.cw=aprs.rx_view;
     g.spk=aprs.rx_speaker;
-    /* memset() cleared cur, top, refresh and busyFor; load() clears the
-     * target flags; open_screen() unlocked the navigation. */
+    /* memset() cleared refresh and busyFor; load() clears the
+     * target; open_screen() unlocked the navigation. */
     A->backlight_on();
     A->set_af(APP_AF_FM);
     A->delay_ms(50u);
     g.slot=A->ticks_ms();
     g.rx=A->aprs_ctl(APP_APRS_POLL,0u,NULL);
-    load();
+    load(0);
     g.redraw=REDRAW_ON;
 }
 
@@ -677,11 +683,12 @@ static uint8_t rx_step(uint8_t key){
     const app_api_t *A=g.A;
     const int32_t rx=A->aprs_ctl(APP_APRS_POLL,0u,NULL);
     if(rx!=g.rx){
-        g.rx=rx; g.cur=0; g.top=0; load();
+        g.rx=rx; load(0);
         g.redraw|=REDRAW_FRAME;
     }
-    if(A->ticks_ms()-g.slot<SLOT_MS) return APRS_ACT_NONE;
-    g.slot=A->ticks_ms();
+    const uint32_t now=A->ticks_ms();
+    if(now-g.slot<SLOT_MS) return APRS_ACT_NONE;
+    g.slot=now;
     A->audio_path(g.spk & (A->bk_read(0x0Cu)>>1));
     if(A->aprs_ctl(APP_APRS_BUSY,0u,NULL) && ++g.busyFor<BUSY_MAX)
         return APRS_ACT_NONE;

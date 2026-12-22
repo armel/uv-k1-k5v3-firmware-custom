@@ -142,7 +142,7 @@ def mic_code(c):
             digit = c - base
     custom = ord("A") <= c <= ord("K")
     bit = c >= ord("P") or custom
-    return digit | (int(bit) << 4) | (int(custom) << 5)
+    return digit | (int(bit) << 4) | (int(custom) << 7)
 
 rx_ui += bytes(mic_code(c) for c in range(128))
 assert len(rx_ui) == 252
@@ -168,32 +168,31 @@ edit_ui += b"".join(first.encode("ascii").ljust(8, b"\0") +
                     for first, second in PATH_ROWS)
 assert len(edit_ui) == 264
 
-msg_ui, msg = block([("TITLE", "APRS MSG")])
+msg_ui, msg = block([
+    ("TITLE", "APRS MSG"), ("COUNT", "0/3"), ("ID", "ID 00"), ("TRY", "TRY 0/3"),   # digits set by the leaf
+    ("NO_TO", "Set To"), ("NO_TEXT", "Set Text"), ("INVALID", "Invalid value"),
+])
+msg["MENU"] = len(msg_ui)
+msg_ui += b"".join(s.encode("ascii").ljust(8, b"\0")
+                   for s in ("Send", "To", "Text", "Send", "To"))   # the index wraps
+# The length capsule of To, then of Text, with the same stride; the limits are
+# the leaf's DEST_MAX and TEXT_MAX_LEN.
+msg["RATIO"] = len(msg_ui)
+msg_ui += b"".join(s.encode("ascii").ljust(8, b"\0") for s in ("00/09", "00/67"))
 
-# MSG draws one of seven states, or one of the two field hints.  Keep the
-# strings compact, but precede them with (offset, length) byte pairs.  The leaf
-# can then select and size the capsule with one indexed lookup instead of a
-# chain of string-address comparisons plus a strlen loop. The hints name the
-# keys that select the fields, APP_KEY_DOWN and APP_KEY_UP: RIGHT and LEFT on
-# the UV-K10 Pro's keypad, DOWN and UP on the UV-K1's (APP_KEYPAD_K10). The
-# last label is the capsule the leaf draws in front of either field hint.
-KEYPAD_K10 = cdefine("app_overlay.h", "APP_KEYPAD_K10")
-MSG_BOTTOM_LABELS = (
-    "WAIT ACK", "ACK", "NO ACK", "NOT SENT", "Set MyCall", "BAD DEST", "EMPTY",
-    "RIGHT TEXT" if KEYPAD_K10 else "DOWN TEXT",
-    "LEFT TO" if KEYPAD_K10 else "UP TO", "M SEND",
-)
-MSG_BOTTOM_SEND = 9
-msg["BOTTOM"] = len(msg_ui)
-msg["BOTTOM_SEND"] = MSG_BOTTOM_SEND
-bottom_info = bytearray()
-bottom_text = bytearray()
-bottom_text_at = len(msg_ui) + len(MSG_BOTTOM_LABELS) * 2
-for value in MSG_BOTTOM_LABELS:
+# The state capsule, one label per MSG_* state of the leaf from MSG_TX on.
+# (offset, length) byte pairs come first, so that the leaf selects and sizes it
+# with one indexed lookup.
+MSG_STATES = ("TRANSMIT", "WAIT ACK", "ACK", "NO ACK", "NOT SENT", "Set MyCall")
+msg["STATES"] = len(msg_ui)
+state_info = bytearray()
+state_text = bytearray()
+state_text_at = len(msg_ui) + len(MSG_STATES) * 2
+for value in MSG_STATES:
     raw = value.encode("ascii")
-    bottom_info += bytes((bottom_text_at + len(bottom_text), len(raw)))
-    bottom_text += raw + b"\0"
-msg_ui += bottom_info + bottom_text
+    state_info += bytes((state_text_at + len(state_text), len(raw)))
+    state_text += raw + b"\0"
+msg_ui += state_info + state_text
 if len(msg_ui) >= 256:
     raise ValueError("APRS message UI no longer fits byte offsets")
 
@@ -217,12 +216,13 @@ a.raw("EDIT_UI", edit_ui)
 a.raw("SYM_CODES", "".join(CODES).encode("ascii"))
 a.raw("RX_OVERLAY_BADGE", OVERLAY_BADGE)
 a.raw("EDIT_KEYMAP", b"".join(s.encode("ascii").ljust(6, b"\0")
-                               for s in (" ", ".,?!-", "ABC", "DEF", "GHI",
+                               for s in (" ()/:", ".,?!-", "ABC", "DEF", "GHI",
                                          "JKL", "MNO", "PQRS", "TUV", "WXYZ")))
 a.raw("MSG_UI", msg_ui)
 a.raw("DIGI_UI", digi_ui)
 a.raw("RX_ICONS", bytes((
-    0x1C, 0x1C, 0x3E, 0x7F, 0x00, 0x22, 0x1C, 0x41, 0x22, 0x1C,
+    0x1C, 0x1C, 0x3E, 0x7F, 0x00, 0x22, 0x1C, 0x41, 0x22, 0x1C,   # the speaker
+    0x00, 0x00, 0x00, 0x00, 0x00,       # the scroll marks: none, up, down, both
     0x04, 0x06, 0x07, 0x06, 0x04,
     0x10, 0x30, 0x70, 0x30, 0x10,
     0x14, 0x36, 0x77, 0x36, 0x14,
@@ -248,6 +248,7 @@ for name, value in msg.items(): a.const("MSG_T_" + name, value)
 for name, value in digi.items(): a.const("DIGI_T_" + name, value)
 a.const("RX_T_MSG_STRIDE", 11)
 a.const("EDIT_T_MENU_STRIDE", 12)
+a.const("MSG_T_MENU_STRIDE", 8)
 a.const("EDIT_T_PATHS_STRIDE", 16)
 a.const("EDIT_KEYMAP_STRIDE", 6)
 a.const("SYM_COUNT", len(CODES))

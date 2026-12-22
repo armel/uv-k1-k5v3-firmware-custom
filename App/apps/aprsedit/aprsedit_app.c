@@ -286,21 +286,26 @@ static void draw_text(void)
     }
 }
 
-/* A row of len characters centred on line 2 of the pane. The character under
- * the cursor is redrawn in bold; a cursor at len is an insertion mark below
- * the next cell; NO_CURSOR shows none. */
+/* The cursor at x, once its row is drawn: the character there again, in bold;
+ * an insertion mark on a space or past the end (NUL). */
+static void draw_cursor(char c, uint8_t x, uint8_t line)
+{
+    if (c > ' ') {
+        const char one[2] = { c, '\0' };
+        g.A->print_bold(one, x, 0u, line);
+        return;
+    }
+    const int16_t y = (int16_t)(line * 8u + 7u);
+    g.A->draw_line(g.A->fb, x, y, (int16_t)(x + 5), y, true);
+}
+
+/* A row of len characters and their NUL, centred on line 2 of the pane, with
+ * the cursor on one of them or at len; NO_CURSOR shows none. */
 static void draw_row(const char *row, uint8_t len, uint8_t cursor)
 {
-    char one[2];
     const uint8_t start = (uint8_t)(PANE_X + (PANE_W - len * 7u) / 2u);
-    const uint8_t x = (uint8_t)(start + cursor * 7u);
     g.A->print_normal(row, start, 0u, 2u);
-    if (cursor < len) {
-        one[0] = row[cursor]; one[1] = '\0';
-        g.A->print_bold(one, x, 0u, 2u);
-    } else if (cursor == len) {
-        g.A->draw_line(g.A->fb, x, 23, (int16_t)(x + 5), 23, true);
-    }
+    if (cursor <= len) draw_cursor(row[cursor], (uint8_t)(start + cursor * 7u), 2u);
 }
 
 static void draw_coord(uint8_t first, uint8_t count, char hemisphere, bool edit)
@@ -321,10 +326,10 @@ static void draw_comment(bool edit)
 {
     draw_text();
     if (!edit) return;
-    uint8_t line = 0u, col = text_cursor();
+    const uint8_t cursor = text_cursor();
+    uint8_t line = 0u, col = cursor;
     while (col >= EDIT_CHARS) { col -= EDIT_CHARS; line++; }
-    const int16_t x = (int16_t)(PANE_X + col * 7u), y = (int16_t)(line * 8u + 7u);
-    g.A->draw_line(g.A->fb, x, y, (int16_t)(x + 5), y, true);
+    draw_cursor(cursor < g.len ? g.text[cursor] : '\0', (uint8_t)(PANE_X + col * 7u), line);
     draw_ratio(g.len, COMMENT_LIMIT, RATIO_LEFT_X);   /* level with the mode capsule */
 }
 

@@ -32,14 +32,14 @@ MIC_MSG = ["Emergency", "Priority", "Special", "Committed",
 
 def mic_code(c):
     """Digit in bits 0-3 (15 without one: K, L, Z or junk, shown '?' and no
-    GeoNav target), message/position bit in bit 4, custom flag in bit 5."""
+    GeoNav target), message/position bit in bit 4, custom flag in bit 7."""
     digit = 15
     for base in (ord('0'), ord('A'), ord('P')):
         if base <= c < base + 10:
             digit = c - base
     custom = ord('A') <= c <= ord('K')
     bit = c >= ord('P') or custom
-    return digit | (int(bit) << 4) | (int(custom) << 5)
+    return digit | (int(bit) << 4) | (int(custom) << 7)
 
 a = Assets("APRSRX")
 ui_size = 0

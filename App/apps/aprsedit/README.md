@@ -49,7 +49,8 @@ updated profile.
 - `CALLSIGN`: T9 uppercase entry, `*` toggles `ABC`/`123`, a long number key
   inserts its digit, `F` deletes, and `UP`/`DOWN` moves the cursor, wrapping
   between both ends of the text. The cursor stays on a multi-tap character
-  until it settles. Up to 10 characters, saved to `MyCall` by MENU; `Set MyCall`
+  until it settles; the character under it is in bold, a space or the end of
+  the text shows an underline. Up to 10 characters, saved to `MyCall` by MENU; `Set MyCall`
   when empty. APRS sends only 1-6 letters or digits (the AX.25 limit).
 - `SSID`: number keys set 0-9; `UP`/`DOWN` covers the complete 0-15 range.
 - `LATITUDE` / `LONGITUDE`: number keys replace and advance, `UP`/`DOWN` moves the digit
@@ -68,8 +69,8 @@ updated profile.
   1, 6, 11 ... 46.
 - `COMMENT`: 64-character T9 editor in the normal font, six rows of 11
   characters without scrolling, shown the same way in the index. Its length and the input mode sit in two capsules below. `*` cycles `ABC`, `abc`, `123`;
-  long number keys insert digits; `F` deletes; `UP`/`DOWN` moves the cursor
-  and wraps between the start and the end.
+  long number keys insert digits; `F` deletes; `UP`/`DOWN` moves the cursor,
+  shown as in `CALLSIGN`, and wraps between the start and the end.
   `PTT` opens `CUSTOM` and four predefined messages. The custom draft remains
   available after previewing a template.
 

@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 
-from gen_assets import (AX25_PATHS_DATA, MSG_BOTTOM_LABELS, OVERLAY_BADGE,
+from gen_assets import (AX25_PATHS_DATA, MSG_STATES, OVERLAY_BADGE,
                         PACKED_BITMAPS, PACKED_BYTES_PER_ICON, PATHS, PATH_ROWS,
                         SYMBOL_HEIGHT, addr, edit, edit_ui, msg, msg_ui)
 from aprs_symbols_20 import BITMAPS, BYTES_PER_ICON, CODES, WIDTH
@@ -178,8 +178,8 @@ rows = edit_ui[edit["PATHS"]:]
 assert rows == b"".join(first.encode().ljust(8, b"\0") +
                         second.encode().ljust(8, b"\0")
                         for first, second in PATH_ROWS)
-for index, label in enumerate(MSG_BOTTOM_LABELS):
-    pair = msg["BOTTOM"] + index * 2
+for index, label in enumerate(MSG_STATES):
+    pair = msg["STATES"] + index * 2
     offset, length = msg_ui[pair:pair + 2]
     assert length == len(label)
     assert msg_ui[offset:offset + length + 1] == label.encode() + b"\0"
