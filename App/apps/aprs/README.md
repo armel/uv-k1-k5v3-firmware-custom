@@ -195,6 +195,17 @@ record log: they survive `EXIT` and a switch-off, but not an update of the
 application. They are saved when a field is confirmed and when a message is
 first sent, so that the next launch does not reuse its identifier.
 
+### Automatic acknowledgements
+
+With `AprsAk` on, a numbered message addressed to the station is acknowledged
+while APRS RX or APRS MSG is open, without leaving the application: the ACK
+goes out once the channel has been clear for 300 ms and no key is down. The
+transmission takes under a second, then the screen carries on; APRS MSG keeps
+the field being typed and a pending `WAIT ACK`. The ACK is given up 30 seconds
+after the message, the sender's next repeat asking for it again. On APRS TX
+and APRS Edit the receiver is off; APRS DIGI does not send it, the firmware does
+if the application is closed in time.
+
 ## APRS DIGI
 
 APRS DIGI is a deliberately limited fill-in digipeater on the firmware's APRS
@@ -298,6 +309,12 @@ service. The application takes exactly one job, loads its transport bank,
 builds the frame, checks transmit permission one last time, modulates the frame
 and returns the result to the firmware. No screen, backlight or visible
 application change is produced.
+
+The firmware cannot launch it while an application is open. APRS RX and APRS
+MSG then take the pending ACK themselves (`APP_APRS_TAKE_ACK`), after the same
+channel access and transmit checks. `test/inapp_ack.py` runs that firmware code
+on the host. An older firmware refuses the operation and sends the ACK after
+the application closes, as before.
 
 ## Technical organisation
 

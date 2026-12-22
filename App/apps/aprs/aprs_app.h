@@ -59,10 +59,12 @@ enum {
     APRS_TX_RESULT_NONE = 0u,
     APRS_TX_RESULT_SENT,
     APRS_TX_RESULT_FAILED,
-    APRS_TX_RESULT_NO_CALL
+    APRS_TX_RESULT_NO_CALL,
+    APRS_TX_RESULT_ACK       /* enter() after an automatic ACK: carry on */
 };
 
 #define APRS_BIG_FRAME_MAX 160u
+#define APRS_TEXT_MAX 34u          /* aprs.text, scratch between two calls */
 /* Loop passes (10 ms each, plus the screen's own step) a SIDE2 hold takes to
  * stand for V/M rather than BAND: about half a second. */
 #define APRS_SIDE_LONG 50u

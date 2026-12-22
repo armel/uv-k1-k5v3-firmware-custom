@@ -156,6 +156,31 @@ static bool transmit(uint8_t kind, uint8_t held)
     return open_screen(aprs.screen, held, true);
 }
 
+/* Send the automatic ACK the firmware holds for a message received on RX or
+ * MSG, then carry on: RX shows the newest frame, MSG gets its state and the
+ * field being typed back, both overwritten by the transmission. Not inlined:
+ * the copies must not stay on the stack while the receiver runs. */
+__attribute__((noinline))
+static bool send_ack(uint8_t held)
+{
+    if (aprs.A->aprs_ctl(APP_APRS_TAKE_ACK, 0u, aprs.text) != (int32_t)sizeof(app_aprs_tx_job_t))
+        return true;
+    aprs_page_workspace_t *const page = &aprs.w->page;
+    const aprs_leaf_state_t state = aprs_leaf_state;
+    uint8_t field[sizeof page->msg];
+    memcpy(field, &page->msg, sizeof field);
+
+    aprs_ops.leave();
+    if (aprs.A->leaf_load(APRS_LEAF_TRANSPORT)) (void)aprs_ops.step(0u);
+    aprs_leaf_state = state;
+    memcpy(&page->msg, field, sizeof field);
+    if (!aprs.A->leaf_load(aprs.screen)) return false;
+    aprs.tx_result = APRS_TX_RESULT_ACK;
+    aprs_ops.enter(held, true);
+    aprs.tx_result = APRS_TX_RESULT_NONE;
+    return true;
+}
+
 static bool apply_action(uint8_t action, uint8_t held)
 {
     if (action == APRS_ACT_NONE) return true;
@@ -182,7 +207,7 @@ void app_main(const app_api_t *api)
         return;
 
     aprs_workspace_t workspace;
-    char text[34];
+    char text[APRS_TEXT_MAX];
     uint8_t intent = APRS_SCREEN_RX;
 
     memset(&workspace, 0, sizeof workspace);
@@ -253,6 +278,8 @@ void app_main(const app_api_t *api)
         aprs.previous_key = key;
         const uint8_t action = aprs_ops.step ? aprs_ops.step(key) : APRS_ACT_EXIT;
         if (!apply_action(action, key)) break;
+        /* Between two keys: the transmission takes most of a second. */
+        if (aprs.screen <= APRS_SCREEN_MSG && key >= APP_KEY_INVALID && !send_ack(key)) break;
         api->delay_ms(10u);
     }
     if (aprs_ops.leave) aprs_ops.leave();

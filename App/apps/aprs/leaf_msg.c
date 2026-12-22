@@ -433,7 +433,7 @@ static void keypad(uint8_t key)
     }
 }
 
-static void msg_enter(uint8_t held_key, bool resume)
+static void msg_open(uint8_t held_key, bool resume)
 {
     aprs_message_draft_t *draft = &aprs.w->message;
     memset(&m, 0, sizeof m);
@@ -456,6 +456,12 @@ static void msg_enter(uint8_t held_key, bool resume)
         } else if (draft->attempts) finish_pending();
         aprs.tx_result = APRS_TX_RESULT_NONE;
     }
+}
+
+static void msg_enter(uint8_t held_key, bool resume)
+{
+    /* After an automatic ACK the root has put the state back as it was. */
+    if (aprs.tx_result != APRS_TX_RESULT_ACK) msg_open(held_key, resume);
     /* APRS RX explicitly selects the FM discriminator output before sampling
      * PA4. TX leaves its tone path selected, so Messages must do the same on
      * every entry, especially when returning from the modem. */

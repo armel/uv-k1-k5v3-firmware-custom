@@ -252,6 +252,18 @@ static void boot(uint8_t held_key,bool resume)
     A->aprs_ctl(APP_APRS_TX_DONE,sent?1u:0u,NULL);
 }
 
+/* The automatic ACK the root took from the firmware, its job in aprs.text. */
+_Static_assert(sizeof(app_aprs_tx_job_t)<=APRS_TEXT_MAX,"the ACK job exceeds aprs.text");
+static uint8_t send_ack(uint8_t key)
+{
+    (void)key;
+    memcpy(&aprs.w->page.tx.job,aprs.text,sizeof(app_aprs_tx_job_t));
+    aprs.build_kind=APRS_BUILD_ACK;
+    /* The modem counts a beacon of APRS TX: this is not one. */
+    if(service() && aprs_modem_send()) aprs.tx_sent--;
+    return APRS_ACT_NONE;
+}
+
 const aprs_leaf_ops_t aprs_transport_ops APRS_LEAF_OPS={
-    .enter=boot,.step=NULL,.leave=NULL,.service=service
+    .enter=boot,.step=send_ack,.leave=NULL,.service=service
 };

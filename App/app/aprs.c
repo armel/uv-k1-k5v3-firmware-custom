@@ -862,16 +862,59 @@ static bool tx_store_config(uint8_t cfg[APRS_TX_CFG_LEN])
     return cfg[0] == APRS_TX_CFG_MAGIC;
 }
 
+/* While an app runs, the main loop does not follow the squelch: read it. */
 static bool tx_channel_busy(void)
 {
-    return FUNCTION_IsRx() || APRS_IsBusy();
+    return (s_held ? (BK4819_ReadRegister(BK4819_REG_0C) & 2u) != 0u : FUNCTION_IsRx()) ||
+           APRS_IsBusy();
+}
+
+/* Channel access: clear for TX_CLEAR_MS, then one chance in four per slot. */
+static bool tx_channel_ready(uint32_t now)
+{
+    if (tx_channel_busy()) {
+        s_tx.channel_due = now + TX_CLEAR_MS;
+        return false;
+    }
+    if ((int32_t)(now - s_tx.channel_due) < 0)
+        return false;
+    if (((BK4819_ReadRegister(BK4819_REG_67) ^ (uint16_t)now) & 0xFFu) > TX_PERSIST) {
+        s_tx.channel_due = now + TX_SLOT_MS;
+        return false;
+    }
+    return true;
+}
+
+static void tx_ack_expire(uint32_t now)
+{
+    if (s_tx.ack_pending && (int32_t)(now - s_tx.ack_expires) >= 0)
+        tx_ack_cancel();
+}
+
+/* The pending ACK is on the air, or handed to the app that sends it. */
+static void tx_ack_done(uint32_t now)
+{
+    s_tx.ack_pending = false;
+    s_tx.last_ack_fcs = s_tx.ack_fcs;
+    s_tx.last_ack_ms = now;
+}
+
+static int32_t tx_fill_job(app_aprs_tx_job_t *job, uint8_t kind)
+{
+    memset(job, 0, sizeof(*job));
+    job->kind = kind;
+    if (kind == APP_APRS_TX_JOB_ACK) {
+        job->id_len = s_tx.ack_id_len;
+        memcpy(job->source, s_tx.ack_source, sizeof(job->source));
+        memcpy(job->id, s_tx.ack_id, sizeof(job->id));
+    }
+    return (int32_t)sizeof(*job);
 }
 
 static void tx_poll(void)
 {
     const uint32_t now = aprs_ms();
-    if (s_tx.ack_pending && (int32_t)(now - s_tx.ack_expires) >= 0)
-        tx_ack_cancel();
+    tx_ack_expire(now);
     const bool ack = s_tx.ack_pending;
     if (!ack && !s_tx.beacon_pending) {
         tx_power_save_restore();
@@ -909,16 +952,8 @@ static void tx_poll(void)
         s_tx.channel_due = now + TX_RETRY_MS;
         return;
     }
-    if (tx_channel_busy()) {
-        s_tx.channel_due = now + TX_CLEAR_MS;
+    if (!tx_channel_ready(now))
         return;
-    }
-    if ((int32_t)(now - s_tx.channel_due) < 0)
-        return;
-    if (((BK4819_ReadRegister(BK4819_REG_67) ^ (uint16_t)now) & 0xFFu) > TX_PERSIST) {
-        s_tx.channel_due = now + TX_SLOT_MS;
-        return;
-    }
 
     /* The loader refuses an empty slot, and a visible-only build, which would
      * open its UI and wait instead of returning after one frame: nothing was
@@ -937,9 +972,7 @@ static void tx_poll(void)
         return;
     }
     if (ack) {
-        s_tx.ack_pending = false;
-        s_tx.last_ack_fcs = s_tx.ack_fcs;
-        s_tx.last_ack_ms = now;
+        tx_ack_done(now);
     } else {
         s_tx.beacon_pending = false;
     }
@@ -1076,6 +1109,8 @@ static void rx_message(const uint8_t *buf, uint16_t n, uint16_t fcs)
     BACKLIGHT_TurnOn();
     gUpdateStatus = true;
 
+    /* An ACK that expired while an app ran must not refuse this one. */
+    tx_ack_expire(aprs_ms());
     if (!(s_options & APRS_OPT_ACK) || s_tx.ack_pending ||
         (s_tx.last_ack_ms && fcs == s_tx.last_ack_fcs &&
          aprs_ms() - s_tx.last_ack_ms < TX_ACK_REPEAT_MS))
@@ -1154,8 +1189,8 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
             aprs_drain();
         }
         /* A pending ACK cannot load APRS over the APRS RX code currently
-         * executing in the shared overlay. It remains queued and the resident
-         * background poll sends it after this app returns. */
+         * executing in the shared overlay. The app takes it (TAKE_ACK), or the
+         * resident background poll sends it after this app returns. */
         if (!(arg & APP_APRS_POLL_PRESERVE_UNREAD)) {
             s_seen = s_rx;                  /* APRS RX shows them: none unread */
             s_message_unread = false;
@@ -1175,20 +1210,11 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
         s_message_ack = 0u;
         s_message_unread = false;
         return 0;
-    case APP_APRS_TX_JOB: {
+    case APP_APRS_TX_JOB:
         if (!s_tx.worker_kind || s_tx.worker_taken || out == NULL)
             return APP_APRS_ERROR;
-        app_aprs_tx_job_t *job = out;
-        memset(job, 0, sizeof(*job));
-        job->kind = s_tx.worker_kind;
-        if (job->kind == APP_APRS_TX_JOB_ACK) {
-            job->id_len = s_tx.ack_id_len;
-            memcpy(job->source, s_tx.ack_source, sizeof(job->source));
-            memcpy(job->id, s_tx.ack_id, sizeof(job->id));
-        }
         s_tx.worker_taken = true;
-        return (int32_t)sizeof(*job);
-    }
+        return tx_fill_job(out, s_tx.worker_kind);
     case APP_APRS_TX_GUARD:
         return s_tx.worker_kind && s_tx.worker_taken && tx_permitted() ? 1 : 0;
     case APP_APRS_TX_DONE:
@@ -1201,6 +1227,15 @@ int32_t APRS_Ctl(uint8_t op, uint32_t arg, void *out)
         return 0;
     case APP_APRS_ACK_ID:
         return s_message_ack;
+    case APP_APRS_TAKE_ACK: {
+        const uint32_t now = aprs_ms();
+        tx_ack_expire(now);
+        if (!s_tx.ack_pending || s_tx.worker_kind || out == NULL ||
+            !tx_permitted() || !tx_channel_ready(now))
+            return APP_APRS_ERROR;
+        tx_ack_done(now);
+        return tx_fill_job(out, APP_APRS_TX_JOB_ACK);
+    }
     default:
         return APP_APRS_ERROR;
     }

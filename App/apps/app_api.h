@@ -383,6 +383,12 @@ enum {
     /* Identifier 1..99 only when the newest logged frame is an ACK addressed
      * to this station, 0 otherwise.  arg and out are unused (API level 5). */
     APP_APRS_ACK_ID   = 9,
+    /* The automatic ACK waiting to be sent, for the open app to send at once:
+     * out is an app_aprs_tx_job_t, returns its size.  APP_APRS_ERROR while
+     * there is none, transmission is refused or the channel is not clear yet
+     * (ask again at every pass), and on a firmware without this operation.
+     * A taken ACK is no longer pending: there is no TX_DONE to give. */
+    APP_APRS_TAKE_ACK = 10,
 };
 #define APP_APRS_POLL_RESET_RX       0x01u
 #define APP_APRS_POLL_PRESERVE_UNREAD 0x02u
