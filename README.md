@@ -162,7 +162,7 @@ main screen instead, hold `EXIT` while switching the radio on. A newly flashed
 firmware always starts on the main screen, so that UV Studio can write its
 assets.
 
-Fusion stores applications from the current collection of 51 in a 768 KiB pool
+Fusion stores applications from the current collection of 52 in a 768 KiB pool
 of external Flash, in pages of 4 KiB: each app takes a header page (with its
 first assets) and as many pages as its code, its further assets and its record
 log need, up to 96 apps, with no fixed slot size and nothing to defragment.
@@ -177,8 +177,8 @@ The current app collection includes:
   Spectrum, Spectrum3D and ToneCall,
 - digital and signal apps: ACARS RX, AIS RX, ATIS RX, DSC RX, APRS (RX, TX,
   messages, station editor and DIGI in one paged app), KISS TNC, CW Decode,
-  CW Keyer, CW Mem, CW Mem Edit, CW Trainer, CW USB, SSTV,
-  POCSAG RX, Sonde (M10, M20, MRZ and RS41 in one paged app), Sonde M10,
+  CW Keyer, CW Mem, CW Mem Edit, CW Trainer, CW USB, SSTV, POCSAG RX,
+  POCSAG BK, Sonde (M10, M20, MRZ and RS41 in one paged app), Sonde M10,
   Sonde M20, Sonde MRZ, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
 - tools and diagnostics: AirCopy, ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
   RF Log (the RX/TX log, below), System Info and Flash Map,
