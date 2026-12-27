@@ -8,12 +8,58 @@
 #   ./gen_leaves.py badapple.ba <LEAF_WIN_SIZE> badapple_stream.h badapple_assets.bin
 #
 # Writes leaf00.bin .. leafNN.bin next to it. Every segment, asset part or
-# leaf, is BA_CHUNK bytes but the last of each kind.
+# leaf, is BA_CHUNK bytes but the last of each kind. One extra leaf after the
+# film holds the compact melody (badapple_melody.txt): lookup tables of
+# pre-scaled BK4819 tone values plus 2-byte note codes. A 2-byte guard leaf
+# forces a melody reload after asset reads.
+import os
 import struct
 import sys
 
 LEAF_MAX = 64          # APP_LEAF_MAX (app_overlay.h)
 ASSET_SIZE_MAX = 0xFFFF  # app_header_t.asset_size
+MELODY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "badapple_melody.txt")
+MEL_MASK, BASS_MASK, DUR_MASK = 0x1F, 0x0F, 0x0F
+
+
+def pack_u16(values):
+    return struct.pack("<%dH" % len(values), *values)
+
+
+def scale_freq(freq):
+    # Match scale_freq() in App/driver/bk4819.c, including rounding.
+    return (freq * 1353245 + (1 << 16)) >> 17
+
+
+def build_melody():
+    notes = []
+    with open(MELODY_FILE) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            m, b, d = map(int, line.split())
+            notes.append((m, b, d))
+    if not notes:
+        sys.exit(f"{MELODY_FILE}: no notes")
+
+    mel = sorted({m for m, _, _ in notes if m})
+    bass = sorted({b for _, b, _ in notes if b})
+    durs = sorted({d for _, _, d in notes})
+    if len(mel) > MEL_MASK or len(bass) > BASS_MASK or len(durs) > DUR_MASK + 1:
+        sys.exit(f"{MELODY_FILE}: too many distinct values "
+                 f"(melody {len(mel)}, bass {len(bass)}, durations {len(durs)})")
+
+    mi = {0: 0, **{v: i + 1 for i, v in enumerate(mel)}}
+    bi = {0: 0, **{v: i + 1 for i, v in enumerate(bass)}}
+    di = {v: i for i, v in enumerate(durs)}
+    mel_regs = [0] + [scale_freq(v) for v in mel]
+    bass_regs = [0] + [scale_freq(v) for v in bass]
+    codes = [mi[m] | (bi[b] << 5) | (di[d] << 9) for m, b, d in notes]
+    blob = (pack_u16(mel_regs) + pack_u16(bass_regs) +
+            pack_u16(durs) + pack_u16(codes))
+    return blob, len(notes), (len(mel_regs), len(bass_regs), len(durs))
 
 
 def main():
@@ -27,15 +73,24 @@ def main():
     head, rest = stream[:ASSET_SIZE_MAX], stream[ASSET_SIZE_MAX:]
     asegs = (len(head) + win - 1) // win
     leaves = [rest[i:i + win] for i in range(0, len(rest), win)]
-    if len(leaves) > LEAF_MAX:
-        need = (len(rest) + LEAF_MAX - 1) // LEAF_MAX
-        sys.exit(f"{len(rest)} B past the assets need {len(leaves)} leaves of {win} B: "
-                 f"raise LEAF_WIN_SIZE to {(need + 3) & ~3} or more")
+    if len(leaves) + 2 > LEAF_MAX:
+        need = (len(rest) + (LEAF_MAX - 2) - 1) // (LEAF_MAX - 2)
+        sys.exit(f"{len(rest)} B past the assets need {len(leaves)} leaves of {win} B "
+                 f"(plus the melody and guard leaves): raise LEAF_WIN_SIZE to "
+                 f"{(need + 3) & ~3} or more")
     if len(leaves) < 2:
         sys.exit("the app expects at least 2 leaves (film_start reloads leaf 0)")
     open(assets, "wb").write(head)
     for i, leaf in enumerate(leaves):
         open(f"leaf{i:02d}.bin", "wb").write(leaf)
+
+    melody, notes, (mel_n, bass_n, dur_n) = build_melody()
+    if len(melody) > win:
+        sys.exit(f"melody leaf is {len(melody)} B, larger than the {win} B window")
+    melody_leaf = len(leaves)
+    open(f"leaf{melody_leaf:02d}.bin", "wb").write(melody)
+    guard_leaf = melody_leaf + 1
+    open(f"leaf{guard_leaf:02d}.bin", "wb").write(b"\0\0")
 
     def last(n):           # bytes in the last segment of n bytes
         return n - (n - 1) // win * win
@@ -53,9 +108,16 @@ def main():
         f"#define BA_LEAVES  {len(leaves)}u     /* data leaves after them                */\n"
         f"#define BA_LAST    {last(len(rest))}u   /* bytes in the last leaf                */\n"
         f"#define BA_BYTES   {len(stream)}u /* range-coded stream bytes               */\n"
+        f"#define BA_MELODY_LEAF  {melody_leaf:>4}u"  "  /* melody leaf index      */\n"
+        f"#define BA_MELODY_NOTES {notes:>4}u"        "  /* number of note events  */\n"
+        f"#define BA_MELODY_TONES {mel_n:>4}u"        "  /* melody table size      */\n"
+        f"#define BA_MELODY_BASS  {bass_n:>4}u"       "  /* bass table size        */\n"
+        f"#define BA_MELODY_DURS  {dur_n:>4}u"        "  /* duration table size    */\n"
+        f"#define BA_GUARD_LEAF   {guard_leaf:>4}u"   "  /* force a melody reload  */\n"
         f"\n#endif /* BADAPPLE_STREAM_H */\n")
     print(f"{frames} frames, {len(stream)} B: {len(head)} B of assets in {asegs} "
-          f"segments, {len(rest)} B in {len(leaves)} leaves of {win} B")
+          f"segments, {len(rest)} B in {len(leaves)} leaves of {win} B, "
+          f"{len(melody)} B melody in leaf{melody_leaf:02d}, guard in leaf{guard_leaf:02d}")
 
 
 if __name__ == "__main__":
