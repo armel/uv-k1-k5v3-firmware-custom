@@ -8,8 +8,8 @@ The app uses 47 pages of the app pool (188 KiB). It contains
 a decoder root, the first 64 KiB of the film in the assets, the rest in 57
 data leaves, one extra leaf for the melody and a tiny guard leaf.
 
-Keys: **MENU** pause (the green LED stays on while paused), **EXIT** quit.
-The film loops.
+Keys: **MENU** pause (the green LED stays on while paused), **F** sound off/on
+(saved), **EXIT** quit. The film loops.
 
 ## Files
 
@@ -82,11 +82,14 @@ Before decoding the next frame, `window_restore()` reloads the video segment
 and restores the decoder position.
 
 **MENU** pauses the film and mutes the tones. Resuming shifts both schedules
-by the time spent on pause. **EXIT** stops playback and restores the saved
-tone registers. The melody ends about 1.6 s before the last frame.
+by the time spent on pause. **F** switches the speaker amplifier off or on: the
+notes go on unheard, so the music is still in step when the sound comes back.
+The choice is saved with `cfg_save` (one byte) for the next launch.
+**EXIT** stops playback and restores the saved tone registers. The melody ends
+about 1.6 s before the last frame.
 
 The melody and guard use two of the 64 leaf slots, leaving 62 for video.
-The root uses 1924 of the 2048 bytes available outside the leaf window.
+The root must fit the 2048 bytes outside the leaf window (app.ld checks it).
 
 ## Regenerate the stream
 

@@ -53,7 +53,8 @@
  * step with the film. The leaf shares the window with the film, so the next
  * frame reloads the segment the decoder was reading.
  *
- * Keys: MENU pause (green LED on) · EXIT quit. The film loops.
+ * Keys: MENU pause (green LED on) · F sound off/on (saved) · EXIT quit. The
+ * film loops.
  */
 
 #include <stdint.h>
@@ -304,7 +305,7 @@ static uint8_t poll_key(uint8_t *held)
     return fresh;
 }
 
-static void music_init(void)
+static void music_init(bool sound)
 {
     g.saved71 = A->bk_read(BK_REG_71);
     g.saved72 = A->bk_read(BK_REG_72);
@@ -315,7 +316,7 @@ static void music_init(void)
     A->bk_write(BK_REG_30, 0);
     A->bk_write(BK_REG_30, BK_TONES_RX);
     A->delay_ms(2);
-    A->audio_path(true);
+    A->audio_path(sound);
     A->delay_ms(60);
 }
 
@@ -397,8 +398,10 @@ void app_main(const app_api_t *api)
 
     uint16_t probs[NPROB];             /* the model, 2 KiB on the stack */
     uint8_t  held = APP_KEY_INVALID;
+    uint8_t  sound;                    /* F: 0 speaker off; erased flash (0xFF): on */
 
-    music_init();
+    A->cfg_load(&sound, 1);
+    music_init(sound != 0u);
     for (;;) {                         /* one pass of the film */
         film_start(probs);
         music_start();
@@ -424,6 +427,11 @@ void app_main(const app_api_t *api)
                     music_stop();
                     A->led(false);
                     return;
+                }
+                if (key == APP_KEY_F) {                /* the notes go on unheard */
+                    sound = !sound;
+                    A->audio_path(sound);
+                    A->cfg_save(&sound, 1);            /* kept across a switch-off */
                 }
                 if (key == APP_KEY_MENU) {             /* pause */
                     const uint32_t stop = A->ticks_ms();
