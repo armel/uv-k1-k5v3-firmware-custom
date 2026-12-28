@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Paged Bad Apple app: a decoder root, the film's first 64 KiB in the assets
-# and the rest in data leaves (gen_leaves.py).
+# and the remaining video, melody and guard in data leaves (gen_leaves.py).
 # Armel owns compilation and hardware validation.
 set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="Bad Apple"
-APP_VER="1.0"
+APP_VER="1.1"
 APP_API_MIN=5                       # leaf_load (paged apps), blit_page
 APP_VMA=${APP_VMA:-0x20000280}
-LEAF_WIN_SIZE=0x800                 # 2048 B: 64 KiB of assets + 57 leaves, 2 KiB for the root
+LEAF_WIN_SIZE=0x800                 # 2048 B: 57 video leaves + melody + guard, 2 KiB for the root
 OUT="${APP_NAME// /}"
 
 CC=/opt/toolchain/bin/arm-none-eabi-gcc

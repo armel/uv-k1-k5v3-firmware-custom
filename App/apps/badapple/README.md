@@ -1,9 +1,12 @@
 # Bad Apple
 
-The whole Bad Apple!! film on the 128 x 64 ST7565: 3286 frames, 15 fps,
-3 min 39 s, in 1 bit on the whole screen (the 4:3 film stretched to 128 x 64).
-One paged app of about 46 pages of the app pool (184 KiB): a decoder root,
-the first 64 KiB of the film in the assets and the rest in 57 data leaves.
+This fan project based on Touhou Project plays the full Bad Apple!! film
+on the 128 x 64 ST7565 at 15 fps (3286 frames, 3 min 39 s). The video uses
+the full screen in 1 bit per pixel. The BK4819 plays the melody and bass.
+
+The app uses 47 pages of the app pool (188 KiB). It contains
+a decoder root, the first 64 KiB of the film in the assets, the rest in 57
+data leaves, one extra leaf for the melody and a tiny guard leaf.
 
 Keys: **MENU** pause (the green LED stays on while paused), **EXIT** quit.
 The film loops.
@@ -14,7 +17,8 @@ The film loops.
 |---|---|
 | `badapple.ba` | the encoded film (stream header + range-coded bytes), committed |
 | `badapple_app.c` | root: decoder and player |
-| `gen_leaves.py` | build step: cuts the stream into `badapple_assets.bin` and `leafNN.bin`, writes `badapple_stream.h` |
+| `badapple_melody.txt` | melody notes (melody/bass Hz, duration ms), from `badderapple.mid` at 138 BPM with the reference film's 1.34 s lead-in |
+| `gen_leaves.py` | build step: cuts the stream into `badapple_assets.bin` and `leafNN.bin`, packs the melody into one extra leaf, writes `badapple_stream.h` |
 | `encode.py` | offline: grey frames -> `badapple.ba`, then checks every frame with a Python copy of the C decoder |
 | `extract_frames.swift` | offline, macOS: the video -> raw grey frames (AVFoundation, no ffmpeg) |
 
@@ -58,16 +62,31 @@ The root reads the stream one window at a time, through `__leaf_win`
 1. the first 64 KiB - 1 are the app's assets: `asset_read` copies them into
    the window `BA_CHUNK` bytes at a time (32 segments);
 2. the rest are data leaves: `leaf_load` copies each into the window and
-   checks its CRC; nothing makes a leaf code.
+   checks its CRC; nothing makes a leaf code;
+3. the melody leaf holds two tables of BK4819 register values, a duration
+   table and 945 two-byte note codes (1988 bytes in total).
+4. a two-byte guard leaf forces the loader to reload the melody after an
+   asset read.
 
-`asset_read` writing the window leaves the loader's idea of the leaf in it
-unchanged. Each pass of the film ends on the last leaf and starts on the
-assets, then asks for leaf 0, which is not the last one: `leaf_load` copies it
-(`BA_LEAVES >= 2`, a static assert).
+## Music playback
 
-`LEAF_WIN_SIZE` (0x800, 2048 B) times 64 leaves must hold what the assets do
-not: `gen_leaves.py` stops the build and gives the window needed otherwise.
-The root has `4096 - LEAF_WIN_SIZE` bytes, 2 KiB.
+The film and melody share the same 2048-byte window. During the first
+32 segments, `asset_read` overwrites the window without updating the cached
+leaf ID. Loading the guard leaf first prevents `leaf_load` from mistaking
+video bytes for a cached melody. Once the film reaches the video leaves,
+loading each video leaf updates the ID automatically.
+
+`music_poll()` schedules each note relative to the previous deadline using
+`cycles_48mhz`. It writes the melody to `REG_71` and the bass to `REG_72`.
+Before decoding the next frame, `window_restore()` reloads the video segment
+and restores the decoder position.
+
+**MENU** pauses the film and mutes the tones. Resuming shifts both schedules
+by the time spent on pause. **EXIT** stops playback and restores the saved
+tone registers. The melody ends about 1.6 s before the last frame.
+
+The melody and guard use two of the 64 leaf slots, leaving 62 for video.
+The root uses 1924 of the 2048 bytes available outside the leaf window.
 
 ## Regenerate the stream
 
