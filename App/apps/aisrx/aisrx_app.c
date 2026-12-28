@@ -38,8 +38,8 @@
  * Keys (UV-K5 and UV-K1): UP/DOWN held scroll the body, pressed again at its
  *   first / last row the newer / older vessel · * normal / compact view
  *   (saved) · 1 speaker on/off (saved, off by default; not gated by the
- *   squelch, as the other RAW apps) · MENU hold/resume · 2 clear ·
- *   EXIT quit.
+ *   squelch, as the other RAW apps) · 3 switch AIS1/AIS2 (saved) ·
+ *   MENU hold/resume · 2 clear · EXIT quit.
  */
 
 #include <stdint.h>
@@ -143,6 +143,7 @@ static struct {
     uint8_t refresh;
     uint8_t spk;                       /* saved settings, in cfg order: speaker, */
     uint8_t cw;                        /* compact view (key *)                   */
+    uint8_t ais_channel;               /* 0 = AIS1 (161.975 MHz), 1 = AIS2 (162.025 MHz) */
     bool running;
     bool hold;                         /* freeze vessel history, keep receiving  */
     uint16_t vrow;                     /* y of the next body row before scrolling */
@@ -424,6 +425,17 @@ static bool in_burst(const demod_t *m)
 static void stop_lanes(demod_t *m)
 {
     for (unsigned i = 0; i < LANES; i++) m->lane[i].collecting = false;
+}
+
+/* Set the BK4819 frequency to one of the two AIS channels. */
+static void set_ais_frequency(uint8_t channel)
+{
+    const uint32_t freq_10hz[] = {16197500u, 16202500u};  /* AIS1, AIS2 */
+    uint32_t freq = freq_10hz[channel & 1u];
+    g.A->bk_write(0x38u, (uint16_t)(freq >>  0));
+    g.A->bk_write(0x39u, (uint16_t)(freq >> 16));
+    /* Wait for PLL to settle (empirically ~10 ms). */
+    g.A->delay_ms(20);
 }
 
 static void hdlc_bit(demod_t *m, lane_t *l, unsigned b)
@@ -725,6 +737,10 @@ static void handle_key(void)
     g.redraw |= REDRAW_KEY;
     if (key == APP_KEY_EXIT) g.running = false;
     else if (key == APP_KEY_1) g.spk = !g.spk;
+    else if (key == APP_KEY_3) {        /* switch between AIS1 and AIS2 */
+        g.ais_channel = !g.ais_channel;
+        set_ais_frequency(g.ais_channel);
+    }
     else if (key == APP_KEY_MENU) g.hold = !g.hold;
     else if (key == APP_KEY_STAR) { g.cw = !g.cw; g.top = 0; }
     else if (key == APP_KEY_2) {        /* g.lim: 0 at the redraw that follows */
@@ -732,7 +748,7 @@ static void handle_key(void)
         g.top = 0;
         g.sync = g.ok = 0;
     }
-    g.A->cfg_save(&g.spk, 2);   /* staged after each key: kept across a switch-off */
+    g.A->cfg_save(&g.spk, 3);   /* staged after each key: kept across a switch-off */
 }
 
 static void house(void)
@@ -808,9 +824,17 @@ void app_main(const app_api_t *api)
     for (unsigned i = 0; i < REGS; i++)
         api->bk_write((uint8_t)rs[3u * i],
                       (uint16_t)((saved[i] & ~rs[3u * i + 1u]) | rs[3u * i + 2u]));
-    api->cfg_load(&g.spk, 2);          /* speaker, view; erased flash: off, normal */
+    api->cfg_load(&g.spk, 3);          /* speaker, view, ais_channel; erased flash: off, normal, AIS1 */
     g.spk = g.spk == 1u;
     g.cw = g.cw == 1u;
+    g.ais_channel = g.ais_channel & 1u;   /* ensure 0 or 1 */
+    /* Sync the saved channel with the current VFO frequency, if it matches
+     * one of the AIS channels. */
+    const uint32_t *fq = (const uint32_t *)(const void *)(ui + AIS_FREQS);
+    uint32_t rx_freq = api->rx_freq();
+    if (rx_freq == fq[0]) g.ais_channel = 0u;
+    else if (rx_freq == fq[1]) g.ais_channel = 1u;
+    set_ais_frequency(g.ais_channel);
     api->delay_ms(50);
     g.running = true;
     listen();
