@@ -3,8 +3,8 @@
 #
 # Everything up to the end of MSG_BYTES is one data block that app_main()
 # copies once onto its stack (DATA_SIZE in aisrx_app.c): the word records
-# first (frequencies, receive set-up), then the UI texts padded to four
-# bytes, the status and Inland tables and the message lengths. Only the
+# first (channels, receive set-up), then the UI texts padded to four
+# bytes, the Inland and status tables and the message lengths. Only the
 # status-bar tail stays in flash, read straight into the status line.
 #
 #   ./gen_assets.py aisrx_assets.bin aisrx_assets.h
@@ -21,7 +21,6 @@ TITLE = "AIS RX"                            # the version is in the .app header
 
 UI = [
     ("T_TITLE", TITLE),
-    ("T_AIS", "AIS"),                       # over the channel, right of the frequency
     ("T_SOG", "SOG "),                      # "SOG 12.3kt COG 088" under way,
     ("T_KT", "kt "),                        # "SOG 0.0kt HDG 090" below 1 kt
     ("T_COG", "COG "),
@@ -36,8 +35,12 @@ UI = [
 a = Assets("AISRX")
 
 # Word-aligned records at offset 0 of the block (the stack copy is aligned).
-# AIS1 and AIS2 in 10 Hz units: "AIS 1" / "AIS 2" right of the frequency.
-a.prefix("AIS_FREQS", struct.pack("<2I", 16197500, 16202500))
+# The channels of key 3 (chan_t in aisrx_app.c): frequency in 10 Hz units, then
+# the two texts right of it. app_main() writes the VFO's frequency in the last.
+a.prefix("CHANNELS", b"".join(struct.pack("<I4s4s", f, tag, num) for f, tag, num in (
+         (16197500, b"AIS", b"1"),
+         (16202500, b"AIS", b"2"),
+         (0, b"VFO", b""))))
 # Receive set-up {register, bits cleared, bits set}, written after saving
 # each register and restored in reverse order on exit:
 #   REG_2B <10:8> RX HPF300, LPF3K and de-emphasis off, <2:0> cleared
@@ -54,6 +57,11 @@ for name, value in UI:
     pad = -(len(value) + 1) % 4
     a.text(name, value + "\0" * pad)
 a.const("T_TITLE_CHARS", len(TITLE))
+
+# Inland AIS (message 8, DAC 200, FI 10): load status 1-2, then the hazard
+# code 1-4 (blue cones, B-flag) at index hazard + 1, as gpsd's AIVDM.
+a.table("T_INLAND", ["Unloaded", "Loaded", "1 cone", "2 cones", "3 cones",
+                     "B-flag"], stride=9)
 
 # Navigational status 0-14 of messages 1-3 (15 = not defined: none shown).
 # Eight characters at most: "227123456 Moored" must fit an 18-character
@@ -77,11 +85,6 @@ STATUS = [
 ]
 assert all(len(name) <= 8 for name in STATUS)
 a.table("T_STATUS", STATUS, stride=9)
-
-# Inland AIS (message 8, DAC 200, FI 10): load status 1-2, then the hazard
-# code 1-4 (blue cones, B-flag) at index hazard + 1, as gpsd's AIVDM.
-a.table("T_INLAND", ["Unloaded", "Loaded", "1 cone", "2 cones", "3 cones",
-                     "B-flag"], stride=9)
 
 # Bytes (CRC excluded) of each supported message type, 0 for the others:
 # accept_message() looks one entry up instead of a chain of tests. 8

@@ -25,11 +25,12 @@
  * Supported messages: 1, 2, 3, 5, 18, 19, 24 and 8 Inland AIS ship static
  * data (DAC 200, FI 10: ENI, dimensions, load). Dynamic and static reports
  * for the same MMSI are merged in an eight-vessel history. This application
- * listens to the current VFO only: AIS1 and AIS2 must be selected separately.
+ * listens to one channel at a time: AIS1 or AIS2, the same two frequencies
+ * worldwide, or the VFO it was launched from (bench tests).
  * The screen follows ATIS RX and APRS RX: name in bold with the counters at
  * its right, then the body, nothing cut and scrolled as APRS RX's (MMSI and
  * status, position, speed, course and heading, destination, whole name),
- * the dotted separator, the frequency with the AIS channel at its right,
+ * the dotted separator, the frequency with the channel at its right,
  * then level, reports and age. Key * switches the body to the tiny font
  * (APRS RX's compact view). Keys are read every 50 ms while no lane is
  * inside a training sequence or a frame; a key redraws at once, a report or
@@ -38,7 +39,7 @@
  * Keys (UV-K5 and UV-K1): UP/DOWN held scroll the body, pressed again at its
  *   first / last row the newer / older vessel · * normal / compact view
  *   (saved) · 1 speaker on/off (saved, off by default; not gated by the
- *   squelch, as the other RAW apps) · 3 switch AIS1/AIS2 (saved) ·
+ *   squelch, as the other RAW apps) · 3 AIS1 / AIS2 / VFO (saved) ·
  *   MENU hold/resume · 2 clear · EXIT quit.
  */
 
@@ -59,8 +60,24 @@
  * status-bar tail (gen_assets.py), word records first. */
 #define DATA_SIZE          (MSG_BYTES + MSG_BYTES_LEN)
 #define REGS               (REG_SETUP_LEN / 6u)    /* {reg, clear, set} */
-_Static_assert(AIS_FREQS == 0u && REG_SETUP == 8u && BMP_TAIL == DATA_SIZE,
+_Static_assert(CHANNELS == 0u && REG_SETUP == CHANNELS_LEN && BMP_TAIL == DATA_SIZE,
                "gen_assets.py data block layout");
+
+/* A channel of key 3: its frequency and what is shown right of it, "AIS" over
+ * "1" or "2", or "VFO" alone. The records start the data block; app_main()
+ * writes the frequency of the last one, the VFO's. */
+typedef struct {
+    uint32_t f;                        /* 10 Hz units */
+    char tag[4];
+    char num[4];
+} chan_t;
+#define CH_AIS1            0u
+#define CH_AIS2            1u
+#define CH_VFO             2u
+_Static_assert(CHANNELS_LEN == (CH_VFO + 1u) * sizeof(chan_t), "channel records");
+
+#define AF_BYPASS          9u      /* REG_47 AF output of REG_SETUP: the discriminator */
+#define MOD_FM             0u      /* radio_ctl modulation index */
 
 #define PHASE_STEP         16384
 #define PHASE_CENTER       49152
@@ -143,7 +160,7 @@ static struct {
     uint8_t refresh;
     uint8_t spk;                       /* saved settings, in cfg order: speaker, */
     uint8_t cw;                        /* compact view (key *)                   */
-    uint8_t ais_channel;               /* 0 = AIS1 (161.975 MHz), 1 = AIS2 (162.025 MHz) */
+    uint8_t ch;                        /* channel (key 3), a CH_ index           */
     bool running;
     bool hold;                         /* freeze vessel history, keep receiving  */
     uint16_t vrow;                     /* y of the next body row before scrolling */
@@ -427,15 +444,24 @@ static void stop_lanes(demod_t *m)
     for (unsigned i = 0; i < LANES; i++) m->lane[i].collecting = false;
 }
 
-/* Set the BK4819 frequency to one of the two AIS channels. */
-static void set_ais_frequency(uint8_t channel)
+static const chan_t *chan(void)
 {
-    const uint32_t freq_10hz[] = {16197500u, 16202500u};  /* AIS1, AIS2 */
-    uint32_t freq = freq_10hz[channel & 1u];
-    g.A->bk_write(0x38u, (uint16_t)(freq >>  0));
-    g.A->bk_write(0x39u, (uint16_t)(freq >> 16));
-    /* Wait for PLL to settle (empirically ~10 ms). */
-    g.A->delay_ms(20);
+    return (const chan_t *)(const void *)g.ui + g.ch;
+}
+
+/* Listen to the channel chosen: its frequency (REG_38/39), the VHF or UHF
+ * receive path, which the launch VFO may have left on the other band, then
+ * RX restarted (tones_off_rx: REG_30 to 0 then RX, the VCO recalibrates).
+ * The restart mutes the AF output: the bypass is selected again. */
+static void tune(void)
+{
+    const app_api_t *A = g.A;
+    uint32_t f = chan()->f;
+    A->bk_write(0x38u, (uint16_t)f);
+    A->bk_write(0x39u, (uint16_t)(f >> 16));
+    A->radio_ctl(APP_RADIO_RX_PATH, f, NULL);
+    A->tones_off_rx();
+    A->set_af(AF_BYPASS);
 }
 
 static void hdlc_bit(demod_t *m, lane_t *l, unsigned b)
@@ -678,16 +704,11 @@ static void draw(void)
         fb[384u + x] |= 0x80u;
         fb[385u + x] &= 0x7Fu;
     }
-    uint32_t f = A->rx_freq();
-    A->draw_frequency(f, 0, 4);
-    /* the AIS channel, right of the frequency: "AIS" over 1 or 2 */
-    const uint32_t *fq = (const uint32_t *)(const void *)(g.ui + AIS_FREQS);
-    unsigned ch = f == fq[0] ? 1u : f == fq[1] ? 2u : 0u;
-    if (ch) {
-        A->print_tiny(g.ui + T_AIS, CH_X + 4u, 34, false, true);
-        s[0] = (char)('0' + ch); s[1] = '\0';
-        A->print_bold(s, CH_X, 127, 5);
-    }
+    /* the frequency received and its channel: "AIS" over 1 or 2, or "VFO" */
+    const chan_t *c = chan();
+    A->draw_frequency(c->f, 0, 4);
+    A->print_tiny(c->tag, CH_X + 4u, 34, false, true);
+    A->print_bold(c->num, CH_X, 127, 5);
 
     /* bottom row: "-89dBm  heard 3  last 02m15", the level of the vessel
      * shown, its reports, the time since the last one: "02m15" (minutes,
@@ -737,9 +758,9 @@ static void handle_key(void)
     g.redraw |= REDRAW_KEY;
     if (key == APP_KEY_EXIT) g.running = false;
     else if (key == APP_KEY_1) g.spk = !g.spk;
-    else if (key == APP_KEY_3) {        /* switch between AIS1 and AIS2 */
-        g.ais_channel = !g.ais_channel;
-        set_ais_frequency(g.ais_channel);
+    else if (key == APP_KEY_3) {        /* AIS1, AIS2, VFO, AIS1... */
+        if (++g.ch > CH_VFO) g.ch = CH_AIS1;
+        tune();
     }
     else if (key == APP_KEY_MENU) g.hold = !g.hold;
     else if (key == APP_KEY_STAR) { g.cw = !g.cw; g.top = 0; }
@@ -816,25 +837,25 @@ void app_main(const app_api_t *api)
 
     api->af_capture_open();
     api->backlight_on();
+    /* FM whatever the VFO's modulation; the loader restores it after EXIT. */
+    api->radio_ctl(APP_RADIO_MODULATION, MOD_FM, NULL);
     /* Receive set-up from the data block: each register saved, then written
      * as (saved & ~clear) | set; restored in reverse order on exit. */
     const uint16_t *rs = (const uint16_t *)(const void *)(ui + REG_SETUP);
     for (unsigned i = 0; i < REGS; i++) saved[i] = api->bk_read((uint8_t)rs[3u * i]);
-    api->set_af(APP_AF_FM);
     for (unsigned i = 0; i < REGS; i++)
         api->bk_write((uint8_t)rs[3u * i],
                       (uint16_t)((saved[i] & ~rs[3u * i + 1u]) | rs[3u * i + 2u]));
-    api->cfg_load(&g.spk, 3);          /* speaker, view, ais_channel; erased flash: off, normal, AIS1 */
+    api->cfg_load(&g.spk, 3);          /* speaker, view, channel; erased flash: off, normal, AIS1 */
     g.spk = g.spk == 1u;
     g.cw = g.cw == 1u;
-    g.ais_channel = g.ais_channel & 1u;   /* ensure 0 or 1 */
-    /* Sync the saved channel with the current VFO frequency, if it matches
-     * one of the AIS channels. */
-    const uint32_t *fq = (const uint32_t *)(const void *)(ui + AIS_FREQS);
-    uint32_t rx_freq = api->rx_freq();
-    if (rx_freq == fq[0]) g.ais_channel = 0u;
-    else if (rx_freq == fq[1]) g.ais_channel = 1u;
-    set_ais_frequency(g.ais_channel);
+    /* A VFO already on AIS1 or AIS2 chooses the channel; else the saved one. */
+    chan_t *c = (chan_t *)(void *)ui;
+    uint32_t vfo = api->rx_freq();
+    c[CH_VFO].f = vfo;
+    if (vfo == c[CH_AIS2].f) g.ch = CH_AIS2;
+    else if (vfo == c[CH_AIS1].f || g.ch > CH_VFO) g.ch = CH_AIS1;
+    tune();
     api->delay_ms(50);
     g.running = true;
     listen();

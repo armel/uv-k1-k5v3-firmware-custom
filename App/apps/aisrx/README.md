@@ -1,9 +1,10 @@
 # AIS RX (overlay app)
 
-Receives **AIS at 9600 bit/s** from the current VFO and keeps the eight most
-recent vessels. Dynamic position reports and static data are merged by MMSI.
-The implementation is self-contained in the overlay and uses the resident API
-level 3 audio-capture services; it adds no resident AIS mode or menu.
+Receives **AIS at 9600 bit/s** on AIS1 or AIS2, without setting the VFO first,
+and keeps the eight most recent vessels. Dynamic position reports and static
+data are merged by MMSI. The implementation is self-contained in the overlay
+and uses the resident audio-capture (API level 3) and `radio_ctl` (API level 5)
+services; it adds no resident AIS mode or menu.
 
 ## Status
 
@@ -12,7 +13,7 @@ level 3 audio-capture services; it adds no resident AIS mode or menu.
 | Reference format (`test/ais.py`) | Builds and parses message types 1, 2, 3, 5, 8 (Inland, DAC 200, FI 10), 18, 19 and 24; field layout checked against a real gpsd AIVDM report; HDLC stuffing and CRC-16/X-25 self-tested |
 | Receiver model (`test/model_rx.py`) | Radio channel as the other RAW decoders' models (0.065 LSB/Hz, high-pass corner 300-1500 Hz, 4th-order low-pass swept 3.3-8 kHz, +/-1 % clock, noise, both polarities); every case decodes with a low-pass at 5 kHz or above, most at 4 kHz, few at 3.3 kHz; no frame from 20 s of noise |
 | Flipper vectors | Twelve AIS `.sub` files (one frame each, as a ship sends one report, checked through the model channel) plus a stock-preset probe at 433.650 MHz |
-| Radio app (`aisrx_app.c`) | v0.2 source: eight vessels and `MENU` hold/resume, shown by a padlock. v0.1 validation: **decodes the Flipper files on the radio** and **receives real AIS on AIS1, 161.975 MHz** (2026-10-20); last measured v0.1 build 3920 B (176 B free); v0.2 size pending build, all app data in one assets block copied onto the stack |
+| Radio app (`aisrx_app.c`) | v0.4: key `3` selects AIS1, AIS2 or the VFO, tried on a UV-K1 / UV-K5 V3 (2026-12-28). v0.1 validation: **decodes the Flipper files on the radio** and **receives real AIS on AIS1, 161.975 MHz** (2026-10-20). Last measured build, v0.4: 4064 B (32 B free), all app data in one assets block copied onto the stack |
 
 Two design points matter, both found by giving up an early version that
 could never receive a real ship:
@@ -30,13 +31,17 @@ could never receive a real ship:
 
 ## Use
 
-1. Select FM and either tune the VFO to **AIS1, 161.975 MHz**, or **AIS2,
-   162.025 MHz** (433.650 MHz for the Flipper Zero bench files), or launch
-   `AIS RX` and press key **3** to select AIS1 or AIS2. The app listens to
-   one channel at a time and remembers the last selection.
-2. Launch `AIS RX`. Until a first vessel, the bottom row shows the receive
-   diagnostic `sync` and `crc` counters.
-3. A valid CRC report brings that MMSI to the front of the list unless the
+1. Launch `AIS RX` from any VFO: it starts on **AIS1, 161.975 MHz**, in FM
+   and on the VHF receive path, whatever the VFO's frequency and modulation.
+   The two AIS frequencies are the same worldwide.
+2. Key `3` moves on to **AIS2, 162.025 MHz**, then to the **VFO's own
+   frequency** (433.650 MHz for the Flipper Zero bench files), then back to
+   AIS1. The app listens to one channel at a time; ships transmit on AIS1 and
+   AIS2 in turn, so either one shows them all, with about half their reports.
+   The choice is saved, but a VFO already on AIS1 or AIS2 starts the app there.
+3. Until a first vessel, the bottom row shows the receive diagnostic `sync`
+   and `crc` counters.
+4. A valid CRC report brings that MMSI to the front of the list unless the
    list is held with `MENU`.
 
 The screen follows ATIS RX and APRS RX:
@@ -46,7 +51,7 @@ The screen follows ATIS RX and APRS RX:
 | Status bar | `AIS RX` title, a padlock while the list is held, the speaker icon while it is on, then ▲ while rows or a newer vessel hide above and ▼ while rows or an older vessel hide below |
 | Line 0 | The vessel name in bold (cut before the capsules), or its MMSI until a static report names it; at its right the frames received and, with several vessels kept, `2/8` (vessel shown / vessels kept, 1 = newest) |
 | Lines 1-3 | The body, nothing cut, scrolled as in APRS RX: `227123456 Moored` (the MMSI when line 0 shows the name, never twice, then the navigational status); `48.8566N 2.3522E` (position, four decimals, about 11 m); `SOG 12.3kt COG 088` (speed over ground in knots, course over ground in degrees from 1 kt: below, it is only GPS noise); `HDG 090` (true heading, where the bow points); `>LE HAVRE` (destination); for Inland AIS vessels `ENI 01823456`, `110.0x11.4x2.5m` (length x beam x draught, on the ENI row when compact) and `Loaded 2 cones` (load, blue cones or B-flag); the whole name when line 0 had to cut it. A field the vessel has not sent takes no row. Normal view: 18 characters a row, 8 px apart, 3 rows at rest. Key `*` switches to the compact view, as APRS RX: 32 tiny characters a row, 6 px apart, 4 rows at rest, the heading on the speed row |
-| Lines 4-5 | Under the dotted separator, the frequency in big digits, with `AIS` over `1` or `2` at its right on 161.975 / 162.025 MHz (where ATIS RX shows the marine channel) |
+| Lines 4-5 | Under the dotted separator, the frequency received in big digits; at its right (where ATIS RX shows the marine channel) `AIS` over `1` or `2`, or `VFO` when key `3` chose the VFO |
 | Bottom row | `-89dBm  heard 3  last 02m15`: level, reports from this vessel (up to 999), time since the last one, `02m15` (minutes, seconds) under an hour then `03h07` (hours, minutes); refreshed every 5 s. Before the first vessel, the receive diagnostic below |
 
 | Key | Action |
@@ -55,11 +60,14 @@ The screen follows ATIS RX and APRS RX:
 | UP / DOWN (pressed again at the first / last row) | The newer / older vessel, from its first row, up to eight kept; holding a key never leaves the vessel |
 | * | Normal / compact view, saved |
 | 1 | Speaker on / off (saved, off by default: the decoder does not need it). Not gated by the squelch, as POCSAG RX, EPIRB 406 and the sonde apps on the same RAW path: the hiss is heard between bursts, and each burst as a short buzz |
-| 3 | Switch between AIS1 (161.975 MHz) and AIS2 (162.025 MHz), saved |
+| 3 | AIS1 (161.975 MHz), AIS2 (162.025 MHz), VFO, then AIS1 again; saved |
 | MENU | Hold / resume the vessel list. Reception and the valid-CRC counter continue, but no vessel is added, updated or reordered while held |
 | 2 | Clear the list and the counters |
 | EXIT | Quit and restore the BK4829 receive registers |
 
+EXIT also brings back the VFO's frequency, modulation and receive path. The
+level in dBm uses the firmware's correction for the VFO's band: launched from
+a VFO outside 137-174 MHz, it can be a few dB off.
 AIS values which mean “not available” are not promoted to valid positions.
 While held, the screen still refreshes every 5 s, so the selected vessel's
 `last` age and the valid-CRC counter show that the application remains alive.
@@ -87,7 +95,9 @@ The application samples the BK4829 discriminator on PA4 at 38.4 kHz (four
 samples per bit) through the AF bypass (`REG_47` AF = 9, the path that lets
 Sonde M20 decode 9600 chip/s), with the AFC, the receive HPF300/LPF3K and
 de-emphasis off and the widest IF filter; every changed register is restored
-on exit.
+on exit. A channel change writes the frequency (`REG_38` / `REG_39`), selects
+the VHF or UHF receive path and restarts RX (`REG_30` cycle, so the VCO
+recalibrates), which mutes the AF output: the bypass is then selected again.
 
 1. DC removal.
 2. Equaliser `y = 7 x[n-2] - 3 (x[n] + x[n-4])`, taps half a bit apart: gain
@@ -140,7 +150,8 @@ python3 -B test/flipper_ais.py test/flipper
 ```
 
 Copy the resulting `.sub` files to `subghz/` on the Flipper SD card, tune the
-radio to 433.650 MHz FM, launch AIS RX, then send one file. Every AIS file
+radio to 433.650 MHz, launch AIS RX, press `3` until `VFO` is shown at the
+right of 433.65000, then send one file. Every AIS file
 holds one frame after a 100 ms carrier, as a ship sends one report: each send
 adds one to the frames-received capsule and to `heard`. Send a file ten times
 to measure reliability: `heard 10` means none was lost.
@@ -185,4 +196,7 @@ The model is the executable specification for the integer demodulator in
 
 ## Version
 
-Current: **v0.1**.
+Current: **v0.4**.
+
+- v0.4: key `3` selects AIS1, AIS2 or the VFO (channel presets contributed by
+  [@arneluehrs](https://github.com/arneluehrs), PR 901); needs API level 5.
