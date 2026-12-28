@@ -30,9 +30,10 @@ could never receive a real ship:
 
 ## Use
 
-1. Select FM and tune the VFO to **AIS1, 161.975 MHz**, or **AIS2,
-   162.025 MHz** (433.650 MHz for the Flipper Zero bench files). The app
-   listens to one channel at a time.
+1. Select FM and either tune the VFO to **AIS1, 161.975 MHz**, or **AIS2,
+   162.025 MHz** (433.650 MHz for the Flipper Zero bench files), or launch
+   `AIS RX` and press key **3** to select AIS1 or AIS2. The app listens to
+   one channel at a time and remembers the last selection.
 2. Launch `AIS RX`. Until a first vessel, the bottom row shows the receive
    diagnostic `sync` and `crc` counters.
 3. A valid CRC report brings that MMSI to the front of the list unless the
@@ -54,6 +55,7 @@ The screen follows ATIS RX and APRS RX:
 | UP / DOWN (pressed again at the first / last row) | The newer / older vessel, from its first row, up to eight kept; holding a key never leaves the vessel |
 | * | Normal / compact view, saved |
 | 1 | Speaker on / off (saved, off by default: the decoder does not need it). Not gated by the squelch, as POCSAG RX, EPIRB 406 and the sonde apps on the same RAW path: the hiss is heard between bursts, and each burst as a short buzz |
+| 3 | Switch between AIS1 (161.975 MHz) and AIS2 (162.025 MHz), saved |
 | MENU | Hold / resume the vessel list. Reception and the valid-CRC counter continue, but no vessel is added, updated or reordered while held |
 | 2 | Clear the list and the counters |
 | EXIT | Quit and restore the BK4829 receive registers |
