@@ -1,5 +1,8 @@
 /* Copyright 2026 Armel F4HWN
  * https://github.com/armel
+ * Copyright 2026 booqoffsky
+ *
+ * Modified by booqoffsky in 2026: added music playback support.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,7 +27,8 @@
  * context model. It is read one leaf window at a time: its first 64 KiB - 1
  * are the app's assets, which asset_read copies into the window BA_CHUNK
  * bytes at a time, the rest the app's data leaves, which leaf_load copies
- * there (gen_leaves.py). The root holds only the decoder:
+ * there (gen_leaves.py). The root holds the decoder and music player.
+ * The decoder works as follows:
  *   - scan order is the ST7565 memory: page by page, column by column, bit by
  *     bit, so each pixel is decoded straight into the status line / frame
  *     buffer byte that the LCD shows;
@@ -42,6 +46,12 @@
  *     multiply per pixel, no division. The 1025 probabilities (2 KiB) live on
  *     app_main's stack.
  * encode.py checks its stream with a Python copy of this decoder.
+ *
+ * A separate leaf after the film stores the melody as pre-scaled BK4819
+ * tone tables and 2-byte note codes. At each note the root loads that leaf,
+ * reads the note, and drives BK4819 tone generators 1/2 (melody/bass) in
+ * step with the film. The leaf shares the window with the film, so the next
+ * frame reloads the segment the decoder was reading.
  *
  * Keys: MENU pause (green LED on) · EXIT quit. The film loops.
  */
@@ -66,6 +76,14 @@
 #define BA_SEGS   (BA_ASEGS + BA_LEAVES) /* window loads per pass        */
 #define BAR_DARK  96u                   /* lit edge pixels (of 128) for dark bars */
 #define BAR_CLEAR 32u                   /* lit edge pixels for clear bars       */
+#define MEL_CYCLES_PER_MS 48000u        /* cycles_48mhz per millisecond     */
+#define BK_REG_30         0x30u
+#define BK_REG_70         0x70u
+#define BK_REG_71         0x71u
+#define BK_REG_72         0x72u
+#define BK_AF_BEEP        3u            /* BK4819_AF_BEEP                   */
+#define BK_TONES_ON       0x9C9Cu       /* tone1/2 on, tuning gain 28 each  */
+#define BK_TONES_RX       0x302u        /* AF_DAC | DISC_MODE | TX_DSP      */
 
 _Static_assert(BA_W <= 128u && BA_H == 64u, "picture must fit the LCD");
 /* film_start puts asset bytes in the window, then needs leaf_load(0) to copy
@@ -84,7 +102,13 @@ struct globals {
     uint16_t len;              /* bytes of the segment in the window     */
     uint8_t  seg;              /* segment in the window: assets, leaves  */
     bool     fail;             /* a segment did not load (CRC, read)     */
+    bool     win_dirty;        /* window holds the melody leaf, not g.seg */
+    bool     tone_on;          /* current note has a tone                */
+    bool     mel_done;         /* melody finished/failed                 */
     uint8_t  bars;             /* byte the bars show: 0xFF dark, 0 clear */
+    uint16_t mel_next;         /* next melody note index                 */
+    uint16_t saved71, saved72; /* BK4819 registers restored on exit      */
+    uint32_t mel_deadline;     /* cycles_48mhz of the next note          */
     uint8_t  line[BA_W];       /* last frame, page above, picture columns */
 };
 static struct globals g;
@@ -121,6 +145,18 @@ static uint8_t next_byte(void)
             return 0;
     }
     return __leaf_win[g.pos++];
+}
+
+/* The melody leaf shares the window with the film: put the current video
+ * segment back before the decoder reads it again. */
+static void window_restore(void)
+{
+    if (!g.win_dirty)
+        return;
+    const uint16_t pos = g.pos;
+    g.win_dirty = false;
+    load_segment(g.seg);
+    g.pos = pos;
 }
 
 static inline unsigned rc_bit(uint16_t *prob)
@@ -200,6 +236,7 @@ static void film_start(uint16_t *probs)
     g.bars = 0;
     set_bars(0xFFu);
     g.fail = false;
+    g.win_dirty = false;
     load_segment(0);
     g.range = 0xFFFFFFFFu;
     g.code  = 0;
@@ -209,6 +246,7 @@ static void film_start(uint16_t *probs)
 
 static void decode_frame(uint16_t *probs)
 {
+    window_restore();
     for (unsigned p = 0; p < PAGES; p++) {
         uint8_t *const page = page_buf(p);
         if (!rc_bit(&probs[P_PAGE])) {        /* page unchanged */
@@ -266,6 +304,81 @@ static uint8_t poll_key(uint8_t *held)
     return fresh;
 }
 
+static void music_init(void)
+{
+    g.saved71 = A->bk_read(BK_REG_71);
+    g.saved72 = A->bk_read(BK_REG_72);
+    A->audio_path(false);
+    A->tx_mute(true);
+    A->set_af(BK_AF_BEEP);
+    A->bk_write(BK_REG_70, BK_TONES_ON);
+    A->bk_write(BK_REG_30, 0);
+    A->bk_write(BK_REG_30, BK_TONES_RX);
+    A->delay_ms(2);
+    A->audio_path(true);
+    A->delay_ms(60);
+}
+
+static void music_stop(void)
+{
+    A->tx_mute(true);
+    g.tone_on = false;
+    A->audio_path(false);
+    A->delay_ms(5);
+    A->tones_off_rx();
+    A->delay_ms(5);
+    A->bk_write(BK_REG_71, g.saved71);
+    A->bk_write(BK_REG_72, g.saved72);
+}
+
+/* Start notes as their deadlines pass; called in the frame wait loop. */
+static void music_poll(void)
+{
+    if (g.mel_done)
+        return;
+    if (app_cycles_before(A->cycles_48mhz(), g.mel_deadline))
+        return;
+    if (g.mel_next >= BA_MELODY_NOTES) {
+        g.mel_done = true;
+        g.tone_on = false;
+        A->tx_mute(true);
+        return;
+    }
+    if (!g.win_dirty) {
+        g.win_dirty = true;
+        /* asset_read overwrites the window but leaves the cached ID intact.
+         * Load the guard to force a fresh copy of the melody. */
+        if ((g.seg < BA_ASEGS && !A->leaf_load(BA_GUARD_LEAF)) ||
+            !A->leaf_load(BA_MELODY_LEAF)) {
+            g.mel_done = true;
+            g.tone_on = false;
+            A->tx_mute(true);
+            return;
+        }
+    }
+    const uint16_t *const w = (const uint16_t *)__leaf_win;
+    /* Note indices occupy bits 0-4 (melody), 5-8 (bass) and 9-12 (duration). */
+    const uint16_t c = w[BA_MELODY_TONES + BA_MELODY_BASS + BA_MELODY_DURS +
+                         g.mel_next++];
+    const uint16_t mel = w[c & 31u];
+    const uint16_t bass = w[BA_MELODY_TONES + ((c >> 5) & 15u)];
+    const uint16_t dur = w[BA_MELODY_TONES + BA_MELODY_BASS + ((c >> 9) & 15u)];
+    A->bk_write(BK_REG_71, mel);
+    A->bk_write(BK_REG_72, bass);
+    g.tone_on = (mel | bass) != 0;
+    A->tx_mute(!g.tone_on);
+    g.mel_deadline += (uint32_t)dur * MEL_CYCLES_PER_MS;
+}
+
+static void music_start(void)
+{
+    g.mel_next = 0;
+    g.mel_done = false;
+    g.tone_on = false;
+    g.mel_deadline = A->cycles_48mhz();
+    music_poll();
+}
+
 static void show_error(void)
 {
     A->display_clear();
@@ -285,8 +398,10 @@ void app_main(const app_api_t *api)
     uint16_t probs[NPROB];             /* the model, 2 KiB on the stack */
     uint8_t  held = APP_KEY_INVALID;
 
+    music_init();
     for (;;) {                         /* one pass of the film */
         film_start(probs);
+        music_start();
         uint32_t t0 = A->ticks_ms();
         for (uint32_t n = 0; n < BA_FRAMES; n++) {
             if (!g.fail) {
@@ -294,25 +409,31 @@ void app_main(const app_api_t *api)
                 update_bars();
             }
             if (g.fail) {
+                music_stop();
                 show_error();
                 while (poll_key(&held) != APP_KEY_EXIT)
                     A->delay_ms(10);
                 return;
             }
 
-            /* Frame n is due n / fps seconds after t0; poll keys meanwhile. */
+            /* Frame n is due n / fps seconds after t0; poll keys and notes meanwhile. */
             for (;;) {
+                music_poll();
                 const uint8_t key = poll_key(&held);
                 if (key == APP_KEY_EXIT) {
+                    music_stop();
                     A->led(false);
                     return;
                 }
                 if (key == APP_KEY_MENU) {             /* pause */
                     const uint32_t stop = A->ticks_ms();
+                    const uint32_t cstop = A->cycles_48mhz();
+                    A->tx_mute(true);
                     A->led(true);
                     uint8_t k;
                     while ((k = poll_key(&held)) != APP_KEY_MENU) {
                         if (k == APP_KEY_EXIT) {
+                            music_stop();
                             A->led(false);
                             return;
                         }
@@ -321,6 +442,9 @@ void app_main(const app_api_t *api)
                     A->led(false);
                     A->backlight_on();
                     t0 += A->ticks_ms() - stop;
+                    g.mel_deadline += A->cycles_48mhz() - cstop;
+                    if (g.tone_on)
+                        A->tx_mute(false);
                 }
                 if ((A->ticks_ms() - t0) * BA_FPS_X10 >= n * MS_X10)
                     break;
@@ -331,6 +455,6 @@ void app_main(const app_api_t *api)
             if (n % LIGHT_EVERY == 0u)
                 A->backlight_on();         /* a film: keep the light on */
         }
-        A->delay_ms(1000);                 /* last frame, then again */
+        A->tx_mute(true);
     }
 }
