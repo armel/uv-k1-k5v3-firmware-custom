@@ -220,6 +220,33 @@ static bool service(void)
     return aprs.tx_len!=0u;
 }
 
+/* Only a foreground launch consumes a hand-off or changes the resume flag. */
+static void initial_screen(aprs_store_t *store)
+{
+    const app_api_t *A=aprs.A;
+    uint8_t *view=&store->config[APRS_TX_CFG_VIEW];
+    const uint8_t base=(uint8_t)(*view & ~APRS_CFG_DIGI_MASK);
+    /* Never interpret an erased or unknown view as a request to repeat. */
+    if(store->config[0]==APRS_TX_CFG_MAGIC && (!base || base==APRS_TX_VIEW_COMPACT))
+        aprs.tx_view=base;
+    else
+        *view=0u;
+
+    const int16_t len=A->handoff_read(&aprs.screen,sizeof aprs.screen,NULL);
+    if(len<0 && (*view & APRS_CFG_DIGI_ACTIVE)){
+        aprs.screen=APRS_SCREEN_DIGI;
+        aprs.return_screen=APRS_SCREEN_RX;
+        return;
+    }
+
+    /* A hand-off to another screen supersedes the saved DIGI session. */
+    if(len<1 || aprs.screen>=APRS_SCREEN_COUNT) aprs.screen=APRS_SCREEN_RX;
+    if(aprs.screen!=APRS_SCREEN_DIGI && (*view & APRS_CFG_DIGI_ACTIVE)){
+        *view &= (uint8_t)~APRS_CFG_DIGI_ACTIVE;
+        A->cfg_save((uint8_t *)store,sizeof *store);
+    }
+}
+
 /* Launch, before any screen (the root's code is resident with every page, this
  * bank only now): the profile and TX settings, then the silent service job the
  * firmware may have queued. That job is the whole run: aprs.running cleared,
@@ -237,12 +264,14 @@ static void boot(uint8_t held_key,bool resume)
     if(c[0]==APRS_TX_CFG_MAGIC){
         aprs.tx_level=c[APRS_TX_CFG_LEVEL];
         aprs.tx_twist=(int8_t)c[APRS_TX_CFG_TWIST];
-        aprs.tx_view=c[APRS_TX_CFG_VIEW];
         aprs.tx_interval=c[APRS_TX_CFG_INTERVAL];
     }
 
     const app_aprs_tx_job_t *job=&w->page.tx.job;
-    if(A->aprs_ctl(APP_APRS_TX_JOB,0u,(void *)job)!=(int32_t)sizeof(*job)) return;
+    if(A->aprs_ctl(APP_APRS_TX_JOB,0u,(void *)job)!=(int32_t)sizeof(*job)){
+        initial_screen(&w->store);
+        return;
+    }
     aprs.running=false;
     aprs.build_kind=job->kind==APP_APRS_TX_JOB_BEACON?APRS_BUILD_BEACON:
                     job->kind==APP_APRS_TX_JOB_ACK?APRS_BUILD_ACK:0u;

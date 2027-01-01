@@ -30,6 +30,13 @@
 #define APRS_TX_CFG_INTERVAL       4u
 #define APRS_TX_INTERVAL_COUNT     6u
 
+/* APRS_TX_CFG_VIEW used to hold just 0 or 14. Keep those values in the
+ * low bits so existing profiles start in RX with W1 selected. */
+#define APRS_TX_VIEW_COMPACT       14u
+#define APRS_CFG_DIGI_W12          0x40u
+#define APRS_CFG_DIGI_ACTIVE       0x80u
+#define APRS_CFG_DIGI_MASK         (APRS_CFG_DIGI_ACTIVE | APRS_CFG_DIGI_W12)
+
 /* One self-owned mutable asset.  The 28-byte generic proxy descriptor stays
  * at asset offset zero and points at this block. */
 #define APRS_APP_NAME              "APRS"

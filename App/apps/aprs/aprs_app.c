@@ -208,7 +208,6 @@ void app_main(const app_api_t *api)
 
     aprs_workspace_t workspace;
     char text[APRS_TEXT_MAX];
-    uint8_t intent = APRS_SCREEN_RX;
 
     memset(&workspace, 0, sizeof workspace);
     aprs.A = api;
@@ -217,8 +216,8 @@ void app_main(const app_api_t *api)
     aprs.running = true;
     aprs.return_screen = APRS_SCREEN_COUNT;
 
-    /* The transport bank loads the settings and runs a silent launch's one
-     * job (clearing aprs.running) before anything touches the UI: that code
+    /* The transport bank loads the settings and picks the initial screen or
+     * runs a silent job (clearing aprs.running) before touching the UI. That code
      * then takes no root bytes, which stay resident beside every page. A bank
      * that does not load answers a silent job as not sent; TX_DONE without
      * a taken job is refused harmlessly by the firmware. */
@@ -229,17 +228,13 @@ void app_main(const app_api_t *api)
     aprs_ops.enter(0u, false);
     if (!aprs.running) return;
 
-    if (api->handoff_read(&intent, sizeof intent, NULL) < 1 ||
-        intent >= APRS_SCREEN_COUNT)
-        intent = APRS_SCREEN_RX;
-
     api->backlight_on();
     aprs.previous_key = api->get_key();
     /* A side key may still be down from a long-press shortcut that launched
      * the app: it must not count as a press of the app's own. */
     if (aprs.previous_key == APP_KEY_SIDE1) aprs.previous_key = APP_KEY_K10_AB;
     aprs.side_hold = APRS_SIDE_LONG;
-    if (!open_screen(intent, aprs.previous_key, false)) return;
+    if (!open_screen(aprs.screen, aprs.previous_key, false)) return;
 
     while (aprs.running) {
         uint8_t key = api->get_key();
@@ -259,8 +254,8 @@ void app_main(const app_api_t *api)
         if (pressed && !aprs.nav_locked) {
             uint8_t target = APRS_SCREEN_COUNT;
             if (aprs.screen == APRS_SCREEN_DIGI) {
-                /* Back where V/M came from; launched straight into the
-                 * digipeater, there is none and EXIT reaches the leaf. */
+                /* Return to the opening screen, or RX after power-on.
+                 * A direct hand-off has no parent and EXIT reaches the leaf. */
                 if (key == APP_KEY_K10_VM || key == APP_KEY_EXIT)
                     target = aprs.return_screen;
             } else if (aprs.screen != APRS_SCREEN_EDIT) {

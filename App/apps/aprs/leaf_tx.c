@@ -10,7 +10,6 @@
 #define LVL_STEP      4u
 #define TW_MIN        (-4)
 #define TW_MAX        8
-#define CW_COMPACT    14u
 #define TX_CAPS_X     40u
 #define F_X           70u
 #define SCROLL_X      72u
@@ -114,7 +113,7 @@ static void enter(uint8_t held,bool resume)
     if(g.level<LVL_MIN || g.level>LVL_MAX) g.level=LVL_DEF;
     g.twist=aprs.tx_twist;
     if(g.twist<TW_MIN || g.twist>TW_MAX) g.twist=0;
-    g.view=aprs.tx_view==CW_COMPACT?CW_COMPACT:0u;
+    g.view=aprs.tx_view;
     g.interval=aprs.tx_interval<sizeof minutes?aprs.tx_interval:0u;
     g.status=aprs.tx_len?ST_IDLE:ST_NOCALL;
     if(resume) g.status=aprs.tx_result==1u?ST_IDLE:ST_DENIED;
@@ -144,7 +143,7 @@ static uint8_t step(uint8_t key)
             else if(g.twist<TW_MAX) g.twist++;
         }else if(key==APP_KEY_3){
             g.interval=(reverse||g.interval>=sizeof minutes-1u)?0u:(uint8_t)(g.interval+1u); arm();
-        }else if(key==APP_KEY_STAR){ g.view^=CW_COMPACT; g.row=0u; }
+        }else if(key==APP_KEY_STAR){ g.view^=APRS_TX_VIEW_COMPACT; g.row=0u; }
     }
     g.previous=key;
 
@@ -155,7 +154,8 @@ static uint8_t step(uint8_t key)
     if(changed){
         uint8_t *config=aprs.w->store.config;
         config[0]=APRS_TX_CFG_MAGIC; config[APRS_TX_CFG_LEVEL]=g.level;
-        config[APRS_TX_CFG_TWIST]=(uint8_t)g.twist; config[APRS_TX_CFG_VIEW]=g.view;
+        config[APRS_TX_CFG_TWIST]=(uint8_t)g.twist;
+        config[APRS_TX_CFG_VIEW]=(config[APRS_TX_CFG_VIEW] & APRS_CFG_DIGI_W12) | g.view;
         config[APRS_TX_CFG_INTERVAL]=g.interval;
         A->cfg_save((uint8_t *)&aprs.w->store,sizeof aprs.w->store);
     }

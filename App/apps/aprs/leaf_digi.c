@@ -247,6 +247,26 @@ static bool make_own(aprs_digi_t *d)
     return true;
 }
 
+/* Stage transitions while the radio is still on. A restored session already
+ * has the right bits and needs no new journal entry. */
+static void save_mode(bool active)
+{
+    aprs_store_t *const store = &aprs.w->store;
+    const uint8_t view = aprs.tx_view | (active ? APRS_CFG_DIGI_ACTIVE : 0u) |
+                         (DIGI->mode ? APRS_CFG_DIGI_W12 : 0u);
+    if (store->config[0] != APRS_TX_CFG_MAGIC || store->config[APRS_TX_CFG_VIEW] == view)
+        return;
+    store->config[APRS_TX_CFG_VIEW] = view;
+    aprs.A->cfg_save((uint8_t *)store, sizeof *store);
+}
+
+static void leave(void)
+{
+    aprs_rx_leave();
+    /* A repeat temporarily swaps this page out for the modem. */
+    if (DIGI->state != ST_TX) save_mode(false);
+}
+
 static void enter(uint8_t held, bool resume)
 {
     aprs_digi_t *const d = DIGI;
@@ -267,7 +287,9 @@ static void enter(uint8_t held, bool resume)
         flags |= APP_APRS_POLL_RESET_RX;
     } else {
         memset(d, 0, sizeof *d);
+        d->mode = (aprs.w->store.config[APRS_TX_CFG_VIEW] & APRS_CFG_DIGI_W12) != 0u;
         d->state = make_own(d) ? ST_WAIT : ST_NOCALL;
+        save_mode(true);
     }
     d->previous = held;
     d->free_at = 0u;
@@ -308,8 +330,9 @@ static uint8_t step(uint8_t key)
     if (key != APP_KEY_INVALID && key != d->previous) {
         A->backlight_on();
         if (key == APP_KEY_EXIT) return APRS_ACT_EXIT;
-        if (key == APP_KEY_1) {
+        if (key == APP_KEY_1 && d->state != ST_NOCALL) {
             d->mode ^= 1u;
+            save_mode(true);
             d->refresh = REFRESH_SLOTS;
         }
     }
@@ -341,5 +364,5 @@ static uint8_t step(uint8_t key)
 }
 
 const aprs_leaf_ops_t aprs_digi_ops APRS_LEAF_OPS = {
-    .enter = enter, .step = step, .leave = aprs_rx_leave, .service = NULL
+    .enter = enter, .step = step, .leave = leave, .service = NULL
 };

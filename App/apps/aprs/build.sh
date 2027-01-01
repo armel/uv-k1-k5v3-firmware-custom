@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="APRS"
-APP_VER="0.5"
+APP_VER="0.6"
 APP_API_MIN=5
 APP_VMA=${APP_VMA:-0x20000280}
 LEAF_WIN_SIZE=0xA24   # the largest leaf plus margin; the root gets the rest

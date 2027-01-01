@@ -50,7 +50,7 @@ that opened the application is ignored.
 | `BAND` (short `SIDE2`) | Open APRS Edit from RX, TX or MSG |
 | `V/M` (long `SIDE2`) | Open APRS DIGI from RX, TX or MSG |
 | `EXIT` from the APRS Edit index | Return to the screen that opened the editor |
-| `V/M` (long `SIDE2`) or `EXIT` from APRS DIGI | Stop the digipeater and return to the screen that opened it |
+| `V/M` (long `SIDE2`) or `EXIT` from APRS DIGI | Stop the digipeater and return to the opening screen, or RX after a restart |
 | `EXIT` from RX, TX or the MSG index | Close APRS completely |
 | `PTT` | No APRS action; PTT never starts a transmission |
 
@@ -209,14 +209,24 @@ if the application is closed in time.
 ## APRS DIGI
 
 APRS DIGI is a deliberately limited fill-in digipeater on the firmware's APRS
-receiver, which it runs whether or not `AprsRx` is enabled. It starts in `W1`;
-`1` switches between:
+receiver, which it runs whether or not `AprsRx` is enabled. The first launch
+uses `W1`. Press `1` to switch modes. The status bar shows the current choice.
 
-- `W1`: only `WIDE1-1` is accepted;
-- `W12`: both `WIDE1-1` and `WIDE2-1` are accepted.
+- `W1` accepts only `WIDE1-1`.
+- `W12` accepts both `WIDE1-1` and `WIDE2-1`.
 
-The mode shows in a capsule in the status bar and is not saved. In either
-mode:
+Switching the radio off in DIGI resumes the digipeater on power-up with the
+saved mode. Only newly received frames can be repeated. To stop DIGI, press
+`EXIT` or `V/M` (long `SIDE2`). After a restart this returns to RX. The next
+ordinary launch opens RX and keeps the mode for the next visit to DIGI.
+Switching off in RX, TX, MSG or Edit reopens RX.
+
+The firmware may take two seconds to log a change. If the resume journal
+fills up, close APRS normally to commit the latest settings. Holding a key
+or PTT at power-up skips automatic launch for that boot. The next manual
+launch can still open DIGI because the saved setting remains active.
+
+Both modes follow the same rules.
 
 - the first unused path address must be `WIDE1-1`, or `WIDE2-1` in `W12`;
 - it is replaced in place by the digipeater callsign with SSID 3 and the H
@@ -348,9 +358,11 @@ The message draft is one 80-byte record of the application's record log
 (`rec_log`), which takes a 4 KiB sector of its own in the app pool: 46 saves
 fit before it is erased.
 
-The persistent profile occupies 110 bytes and the TX settings another five
-bytes; the callsign is not in it (`MyCall`). GeoNav can read the profile through the normal configuration proxy
-without owning a second copy of the station settings.
+The persistent profile occupies 110 bytes followed by five bytes of settings.
+Bits 7 and 6 of the TX view byte store DIGI active and W12 respectively.
+The original view values (0 and 14) leave both flags clear. The callsign
+comes from `MyCall`. GeoNav can read the profile through the normal
+configuration proxy without owning a second copy of the station settings.
 
 The digipeater's state, its queued frame first, takes the page union as is:
 it survives the transport bank, which the root loads to send that frame with
