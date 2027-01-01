@@ -779,6 +779,15 @@ def pocsag_fsk():
     return fsk.Modem(pocsag.bits(pages))
 
 
+def pocsagbk_fsk():
+    """The same two pages for POCSAG BK, at 1200 bauds (its rate from erased
+    flash, DAPNET), with its own modem model."""
+    pocsag, fsk = test_module("pocsagbk", "pocsag"), test_module("pocsagbk", "bk4829_fsk")
+    pages = [(2504, 3, "DAPNET time 2026-10-27 14:07"),
+             (1234567, 3, "F4HWN: meet at the radio club, 18:00")]
+    return fsk.Modem(pocsag.bits(pages), 0x3065)
+
+
 def acars_audio():
     """An airliner's ACARS downlink, MSK at 2400 bit/s."""
     rx = test_module("acarsrx", "model_rx")
@@ -925,6 +934,7 @@ SCENARIOS = {
     "aprsrx": dict(shots=[("main", 5500)], aprs_log=aprs_log, freq=14480000, rssi=steady_rssi(-88)),
     "aisrx": dict(shots=[("main", 3000)], audio=ais_audio, freq=16197500, rssi=steady_rssi(-91)),
     "pocsagrx": dict(shots=[("main", 4500)], fsk=pocsag_fsk, freq=43998750, rssi=steady_rssi(-79)),
+    "pocsagbk": dict(shots=[("main", 4500)], fsk=pocsagbk_fsk, freq=43998750, rssi=steady_rssi(-79)),
     "acarsrx": dict(shots=[("main", 3000)], audio=acars_audio, freq=13152500, rssi=steady_rssi(-94)),
     "atisrx": dict(shots=[("main", 4000)], audio=atis_audio, freq=15665000, rssi=steady_rssi(-86)),
     "atisdscrx": dict(shots=[("main", 5000)], audio=dsc_audio, freq=15652500, rssi=steady_rssi(-83)),
